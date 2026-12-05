@@ -5,9 +5,9 @@
   --muted: #6f675c;
   --rule: #e1d8c8;
   --accent: #b4442c;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --serif: Calibri, Carlito, "Segoe UI", sans-serif;
+  --sans: Calibri, Carlito, "Segoe UI", sans-serif;
+  --mono: Calibri, Carlito, "Segoe UI", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -149,6 +149,10 @@ button:disabled { opacity: 0.5; cursor: progress; }
   border-radius: 10px;
   margin: 20px 0 40px;
   padding: 44px 48px 28px;
+  /* Le poème garde ses polices d'origine ; le reste du site est en Calibri. */
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-family: var(--serif);
 }
 @media (max-width: 620px) { .poem { padding: 28px 20px 20px; } }
