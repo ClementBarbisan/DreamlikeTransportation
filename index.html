@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trip Poem</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <h1>Trip Poem</h1>
+    <p class="lede">Plan a journey on public transport. Each station name and each time along the way becomes a line of verse.</p>
+  </header>
+
+  <main>
+    <form id="trip-form" class="panel" autocomplete="off">
+
+      <div class="grid two">
+        <label class="ac">From
+          <input id="from" placeholder="Station or address" spellcheck="false">
+          <ul class="suggestions" hidden></ul>
+        </label>
+        <label class="ac">To
+          <input id="to" placeholder="Station or address" spellcheck="false">
+          <ul class="suggestions" hidden></ul>
+        </label>
+      </div>
+
+      <div class="grid three">
+        <label>Departure
+          <input id="when" type="datetime-local">
+        </label>
+        <label>Language
+          <select id="lang">
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+          </select>
+        </label>
+        <label>Style
+          <select id="style">
+            <option value="contemporary">Contemporary</option>
+            <option value="abstract">Abstract</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button type="submit" class="primary">Write the poem</button>
+        </div>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </form>
+
+    <section id="journeys" class="journeys" hidden></section>
+
+    <article id="poem" class="poem" hidden>
+      <header>
+        <h2 id="poem-title"></h2>
+        <p id="poem-sub" class="sub"></p>
+      </header>
+      <div id="poem-body"></div>
+      <footer class="poem-tools">
+        <button type="button" id="copy" class="ghost">Copy</button>
+        <button type="button" id="speak" class="ghost">Read aloud</button>
+      </footer>
+    </article>
+
+    <section id="postcard" class="postcard" hidden>
+      <figure id="pc-front" class="card"></figure>
+      <div class="pc-tools">
+        <button type="button" id="pc-png" class="ghost">Download PNG</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="colophon">Routing by <a href="https://transitous.org" target="_blank" rel="noopener">Transitous</a>, a free community service built on open timetables from transit agencies. Place data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</footer>
+
+  <script src="names.js"></script>
+  <script src="abstract.js"></script>
+  <script src="contemporary.js"></script>
+  <script src="postcard.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
