@@ -1,18 +1,27 @@
 /* Trip Poem — postcard image, after the logic of hand-drawn data postcards: every mark encodes something.
- * One drawn side only: one hand-drawn mark per stop, in reading order.
- *   shape      what the name holds (saint, station, town hall, gate, bridge, square, or none)
- *   size       letters in the name
- *   ticks      syllables in the name
- *   double     a doubled letter in the name (ll, ss…)
- *   hatching   colour of the line taken; hatch angle changes with each ride
- *   dots       minutes since the previous stop
- *   flag       getting on; underline: getting off
- *   thread     links the stops of one ride
- *   footsteps / waves / circles: walking / changing / waiting, one per minute
- *   tiny letter: the name's initial
- * No station name is written. The drawing is seeded by the schedule: each mark by its station's name
- * and the time the train is there, the threads and in-between marks by the departure time; all of them
- * also by the frequency of the line taken (trains per hour at boarding, around the departure time).
+ * The card is drawn from the poem: one hand-drawn mark per line, in reading order, so the station names
+ * and the distances that shape the poem shape the card too.
+ *   shape      the line's kind (invented word: star, erased/crossed out: gate, permutation: bridge,
+ *              battery aside: town hall, list item: square), else what its words hold, else a loose oval
+ *   size       letters in the line
+ *   ticks      words in the line
+ *   double     a doubled letter in the line (ll, ss…)
+ *   hatching   colour of the ride the stanza tells; hatch angle changes with each stanza
+ *   dots       how far right the line drifts (indent / blank space)
+ *   flag       first line of a stanza; underline: its last
+ *   thread     links the lines of one stanza
+ *   footsteps / waves / circles: lines of marks (— → · ○), one per mark
+ *   tiny letter: the line's initial; invented words are written under their star; the chant runs along the foot
+ * Seeded by the poem's text, and by the frequency of the lines taken (trains per hour at boarding).
+ * The card's style comes from the stations of the trip (every stop of every ride):
+ *   paper & ink   every station adds the place in the alphabet of its main word's initial ("Gare
+ *                 Saint-Lazare" reads L); the sum picks one of eight papers
+ *   technique     the kind of name most stations share: saints stipple, stations cross-hatch, squares wash,
+ *                 gates and bridges hatch; ordinary names leave it to the names' own hash
+ *   layout        average name length: short names sit in a grid, then a meander, a wave, long ones a spiral
+ *   hand          how many names hold a doubled letter: the more, the shakier the line
+ *   lettering     initial of the last station's main word
+ *   border        the last station's kind: stamp perforations, a double rule, corner marks, or none
  * Exposes window.TripPostcard = { render } → SVG string. */
 (function () {
   "use strict";
@@ -32,12 +41,26 @@
     };
   }
   const plain = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const letters = (s) => plain(s).replace(/[^a-z]/g, "") || "a";
   const numeric = (dt) => dt ? dt.slice(9, 11) + ":" + dt.slice(11, 13) : "";
   const minutesOf = (dt) => dt ? +dt.slice(9, 11) * 60 + +dt.slice(11, 13) : 0;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  const HAND = "'Segoe Print','Bradley Hand','Chalkboard SE','Comic Sans MS',cursive";
-  const INK = "#2b2622", MUTED = "#8a7f70", PAPER = "#f7f0e2";
+  const FONTS = [
+    "'Segoe Print','Bradley Hand','Chalkboard SE','Comic Sans MS',cursive",
+    "'Noteworthy','Marker Felt','Segoe Print',cursive",
+    "'American Typewriter','Courier New',monospace",
+    "'Snell Roundhand','Apple Chancery','Lucida Handwriting',cursive",
+    "'Futura','Avenir Next','Gill Sans',sans-serif",
+  ];
+  // Paper, ink and pencil-grey, eight of them across the alphabet (a–c, d–f, … v–z).
+  const PALETTES = [
+    ["#f7f0e2", "#2b2622", "#8a7f70"], ["#e6eef4", "#1f2d3d", "#6d8096"], ["#e3cfa8", "#3a2a18", "#86704f"],
+    ["#e4f0e6", "#1e3326", "#6b8a74"], ["#f6e4e0", "#3b2226", "#9a7479"], ["#ebebe8", "#222222", "#7c7c78"],
+    ["#f8efc8", "#33301c", "#8c8459"], ["#ece6f3", "#2a2238", "#7d7290"],
+  ];
+  // Set per card by styleFor() at the start of render().
+  let HAND = FONTS[0], PAPER = PALETTES[0][0], INK = PALETTES[0][1], MUTED = PALETTES[0][2], WOB = 1;
   const MODE = { metro: "#3b6ea8", bus: "#d0703a", tram: "#4f9a6a", train: "#8a4f9a", boat: "#2c8a9a", cable: "#a8883b", transit: "#7a6e62" };
   const ANGLES = [45, -45, 0, 90, 25, -65];
   const W = 600, H = 400;
@@ -68,7 +91,7 @@
   function wobble(pts, r, amp, closed) {
     let ox = 0, oy = 0;
     const d = pts.map(([x, y], i) => {
-      ox = ox * 0.75 + (r() - 0.5) * amp; oy = oy * 0.75 + (r() - 0.5) * amp;
+      ox = ox * 0.75 + (r() - 0.5) * amp * WOB; oy = oy * 0.75 + (r() - 0.5) * amp * WOB;
       return (i ? "L" : "M") + (x + ox).toFixed(1) + " " + (y + oy).toFixed(1);
     }).join(" ");
     return d + (closed ? " Z" : "");
@@ -100,13 +123,31 @@
     const outline = wobble(pts, r, 0.9 * k, true);
     const id = uid();
     let out = `<clipPath id="${id}"><path d="${outline}"/></clipPath><g clip-path="url(#${id})" opacity="0.85">`;
-    // Colour-pencil hatching inside the shape.
-    const th = p.angle * Math.PI / 180, dx = Math.cos(th), dy = Math.sin(th), D = p.R + 4 * k, sp = 2.8 * k;
-    for (let t = -D; t <= D; t += sp) {
-      const mx = cx - dy * t, my = cy + dx * t;
-      out += handLine(mx - dx * D, my - dy * D, mx + dx * D, my + dy * D, r, p.colour, 1.1 * k, 0.6 * k);
+    const D = p.R + 4 * k;
+    if (p.tech === "wash") {
+      // Watercolour: two loose layers of colour, the second slipping off the outline.
+      out += `<path d="${outline}" fill="${p.colour}" opacity="0.45"/></g>`;
+      out += `<path d="${outline}" fill="${p.colour}" opacity="0.22" transform="translate(${(1.8 * k).toFixed(1)} ${(1.2 * k).toFixed(1)})"/>`;
+    } else if (p.tech === "stipple") {
+      // Stippling: dots of colour, as many as the shape's area allows.
+      const n = Math.round(D * D / (k * k * 5));
+      for (let i = 0; i < n; i++) {
+        const a = r() * Math.PI * 2, rr = Math.sqrt(r()) * D;
+        out += `<circle cx="${(cx + Math.cos(a) * rr).toFixed(1)}" cy="${(cy + Math.sin(a) * rr).toFixed(1)}" r="${((0.6 + r() * 0.6) * k).toFixed(2)}" fill="${p.colour}"/>`;
+      }
+      out += "</g>";
+    } else {
+      // Colour-pencil hatching inside the shape; cross-hatching adds a second pass across it.
+      for (const ang of p.tech === "cross" ? [p.angle, p.angle + 90] : [p.angle]) {
+        const th = ang * Math.PI / 180, dx = Math.cos(th), dy = Math.sin(th), sp = (p.tech === "cross" ? 3.6 : 2.8) * k;
+        for (let t = -D; t <= D; t += sp) {
+          const mx = cx - dy * t, my = cy + dx * t;
+          out += handLine(mx - dx * D, my - dy * D, mx + dx * D, my + dy * D, r, p.colour, 1.1 * k, 0.6 * k);
+        }
+      }
+      out += "</g>";
     }
-    out += "</g>" + stroke(outline, INK, 1.15 * k);
+    out += stroke(outline, INK, 1.15 * k);
     if (p.doubled) out += stroke(wobble(densify(shapePts(p.kind, cx, cy, p.R + 3.2 * k, r), true, 2.5), r, 0.9 * k, true), INK, 0.7 * k, ` opacity="0.7"`);
     if (p.kind === "place") out += `<circle cx="${cx}" cy="${cy}" r="${(1.6 * k).toFixed(2)}" fill="${INK}"/>`;
     if (p.kind === "pont") out += handLine(cx - p.R * 1.35, cy + p.R * 0.45, cx + p.R * 1.35, cy + p.R * 0.45, r, INK, 1.1 * k);
@@ -145,6 +186,10 @@
       const pts = Array.from({ length: 60 }, (_, i) => [x0 + w * i / 59, cy + Math.sin(i / 59 * n * Math.PI * 2) * 4.5 * k]);
       out += stroke(wobble(pts, r, 0.4 * k, false), INK, 1 * k);
       out += stroke(`M${(x0 + w - 4 * k).toFixed(1)} ${(cy - 3 * k).toFixed(1)} L${(x0 + w + 1 * k).toFixed(1)} ${cy.toFixed(1)} L${(x0 + w - 4 * k).toFixed(1)} ${(cy + 3 * k).toFixed(1)}`, INK, 1 * k);
+    } else if (type === "far") {
+      // A long stretch between two stops: a faint dashed track, one dot per kilometre or so.
+      out += stroke(wobble(densify([[x0, cy], [x0 + w, cy]], false, 3), r, 0.5 * k, false), MUTED, 0.8 * k, ` stroke-dasharray="${(3 * k).toFixed(1)} ${(4 * k).toFixed(1)}"`);
+      for (let i = 0; i < n; i++) out += `<circle cx="${(x0 + (i + 0.5) * w / n).toFixed(1)}" cy="${(cy - 5 * k).toFixed(1)}" r="${(1.3 * k).toFixed(2)}" fill="${INK}"/>`;
     } else {
       for (let i = 0; i < n; i++) {
         const a = i * 2.4, rr = 3.4 * k * Math.sqrt(i);
@@ -165,73 +210,190 @@
 </svg>`;
   }
 
+  // ---------- reading the poem ----------
+  // The postcard is drawn from the poem, line by line, so whatever shapes the poem (station names,
+  // distances, the hour) shapes the card. Each line becomes one cell:
+  //   a line of marks (— → ○ ·)  → footsteps / waves / circles, one per mark
+  //   any other line             → one hand-drawn mark: shape from the line's kind, size from its length,
+  //                                ticks from its words, hatching from the ride's colour, dots from its indent
+  //   the chant                  → written along the foot of the card; invented words → written under their mark
+  const MARK_TYPE = { "—": "walk", "→": "change", "·": "far", "○": "wait" };
+  const KIND_BY_CLS = { neo: "saint", perm: "pont", erased: "porte", strike: "porte", hue: "gare", aside: "mairie", item: "place", num: "mairie" };
+  function linesOf(poem) {
+    if (poem.layout === "field") {
+      return poem.items.map((it) => ({ text: it.text, cls: it.cls || "", group: it.group, ink: it.ink, mode: it.mode, drift: (it.gap || 0) + it.x * 4 }));
+    }
+    return poem.stanzas.flatMap((st, g) => st.lines.map((l) => {
+      const parts = l.parts.filter((p) => p.cls !== "tm");
+      const marks = parts.filter((p) => p.cls === "marks").map((p) => p.t).join(" ");
+      const cls = l.cls || (parts.find((p) => p.cls && p.cls !== "marks") || {}).cls || (l.parts.some((p) => p.cls === "tm") ? "stamped" : "");
+      return { text: parts.filter((p) => p.cls !== "marks").map((p) => p.t).join("").trim(), marks, cls, group: g, ink: st.ink, mode: st.mode, drift: l.indent || 0 };
+    }));
+  }
+  function cellFor(line) {
+    const glyphs = (line.marks || line.text).match(/[—→○·]/g) || [];
+    const words = line.text.replace(/[—→○·]/g, " ").trim();
+    const hasWords = /[\p{L}\p{N}]/u.test(words);
+    if (line.marks || line.cls === "marks" || (glyphs.length && !hasWords)) {
+      // A row of dots alone is a long hop between stops; with a verb it is a change.
+      const t = glyphs[0] === "·" && hasWords ? "change" : MARK_TYPE[glyphs[0]] || "wait";
+      return { type: t, n: glyphs.length || 1 };
+    }
+    if (!words) return null;
+    return { type: "stop", text: words };
+  }
+
+  // ---------- style from the stations ----------
+  const TECH_BY_KIND = { saint: "stipple", gare: "cross", mairie: "cross", place: "wash", porte: "hatch", pont: "hatch" };
+  const TECHS = ["hatch", "cross", "stipple", "wash"];
+  const BORDER_BY_KIND = { saint: "stamp", gare: "double", mairie: "double", place: "corners", porte: "corners", pont: "stamp" };
+  const BORDERS = ["none", "stamp", "double", "corners"];
+  function styleFor(names) {
+    const sig = (n) => TripNames.signature(n);
+    const all = fnv(names.map(plain).join("|"));
+    // A name's main word: its longest word that is not "gare", "saint", "porte"… (the signature's shard).
+    const mainLetter = (n) => (sig(n).shard || sig(n).initial)[0] || "a";
+    const last = mainLetter(names[names.length - 1]);
+    const kinds = {};
+    names.forEach((n) => { const kd = kindOf(n); if (kd !== "plain") kinds[kd] = (kinds[kd] || 0) + 1; });
+    const top = Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a])[0];
+    const avgLen = names.reduce((a, n) => a + sig(n).length, 0) / names.length;
+    const doubled = names.filter((n) => sig(n).doubled).length / names.length;
+    const lastKind = kindOf(names[names.length - 1]);
+    return {
+      palette: PALETTES[names.reduce((a, n) => a + mainLetter(n).charCodeAt(0) - 96, 0) % PALETTES.length],
+      tech: top && (kinds[top] >= 2 || names.length < 4) ? TECH_BY_KIND[top] : TECHS[all % TECHS.length],
+      layout: avgLen < 8 ? "grid" : avgLen < 11 ? "meander" : avgLen < 14 ? "wave" : "spiral",
+      wobble: 0.6 + Math.min(1.4, doubled * 2.8),
+      font: FONTS[(last.charCodeAt(0) - 97 + FONTS.length * 4) % FONTS.length],
+      border: BORDER_BY_KIND[lastKind] || BORDERS[(all >>> 8) % BORDERS.length],
+    };
+  }
+
+  // Positions for n cells of size s inside the area, or null if they do not fit.
+  function layoutCells(kind, n, s, A) {
+    if (kind === "spiral") {
+      const cx = A.x + A.w / 2, cy = A.y + A.h / 2, ax = Math.min(2.2, A.w / A.h), b = s / (2 * Math.PI) * 1.05;
+      const out = [];
+      let th = Math.PI * 1.2;
+      for (let i = 0; i < n; i++) {
+        const R = b * th, x = cx + Math.cos(th) * R * ax, y = cy + Math.sin(th) * R;
+        if (Math.abs(y - cy) + s / 2 > A.h / 2 || Math.abs(x - cx) + s / 2 > A.w / 2) return null;
+        out.push([x, y]);
+        th += s / (R * Math.sqrt((1 + ax * ax) / 2));
+      }
+      return out;
+    }
+    let cols = Math.floor(A.w / s);
+    if (cols < 1) return null;
+    cols = Math.min(cols, n);
+    const rows = Math.ceil(n / cols), extra = kind === "wave" ? s * 0.45 : 0;
+    if (rows * s + extra > A.h) return null;
+    const x0 = A.x + (A.w - cols * s) / 2, y0 = A.y + (A.h - rows * s - extra) / 2 + extra / 2;
+    return Array.from({ length: n }, (_, i) => {
+      const row = Math.floor(i / cols);
+      let c = i % cols;
+      if (kind === "meander" && row % 2) c = cols - 1 - c;
+      const y = y0 + (row + 0.5) * s + (kind === "wave" ? Math.sin(c / Math.max(1, cols - 1) * Math.PI * 2 + row) * s * 0.22 : 0);
+      return [x0 + (c + 0.5) * s, y];
+    });
+  }
+
+  function border(kind, r) {
+    if (kind === "stamp") return `<rect x="12" y="12" width="${W - 24}" height="${H - 24}" fill="none" stroke="${MUTED}" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="0.1 6"/>`;
+    if (kind === "double") {
+      const box = (m) => stroke(wobble(densify([[m, m], [W - m, m], [W - m, H - m], [m, H - m]], true, 4), r, 0.8, true), MUTED, 0.8);
+      return box(10) + box(15);
+    }
+    if (kind === "corners") {
+      let out = "";
+      for (const [x, y, sx, sy] of [[14, 14, 1, 1], [W - 14, 14, -1, 1], [W - 14, H - 14, -1, -1], [14, H - 14, 1, -1]]) {
+        out += handLine(x, y, x + 26 * sx, y, r, MUTED, 1) + handLine(x, y, x, y + 26 * sy, r, MUTED, 1);
+      }
+      return out;
+    }
+    return "";
+  }
+
   // ---------- render ----------
   let counter = 0;
   function render(j, opts) {
+    const poem = opts.poem;
     const vmix = Math.imul(opts.variation || 0, 0x9e3779b1);
-    // Seeds follow the schedule: another departure time draws another hand.
-    // …and the frequency of each line taken (trains per hour at boarding).
+    // The whole poem is the seed: another poem, another hand.
+    // …mixed with the frequency of each line taken (trains per hour at boarding).
     const freq = j.legs.filter((l) => l.kind === "transit").map((l) => (l.perHour == null ? "?" : l.perHour)).join(",");
-    const tmix = fnv("@" + numeric(j.dep) + "#" + freq);
-    const atMix = (dt) => fnv("@" + numeric(dt));
+    const lines = poem ? linesOf(poem) : [];
+    const tmix = fnv(lines.map((l) => l.text + l.marks).join("\n") + "#" + freq);
+    // The look of the card comes from the stations.
+    const stations = j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((x) => x.name) : []);
+    const st = styleFor(stations.length ? stations : [j.from, j.to]);
+    [PAPER, INK, MUTED] = st.palette;
+    HAND = st.font;
+    WOB = st.wobble;
     const run = ++counter;
     const uidFor = (side) => { let n = 0; return () => `pc${run}${side}${n++}`; };
-    const sig = (name) => TripNames.signature(name);
 
-    // Sequence of cells, in time order.
+    // Sequence of cells, in poem order. The chant goes along the bottom instead.
+    const chant = lines.filter((l) => l.cls === "chant").map((l) => l.text).join(" · ");
     const cells = [];
-    let ride = -1;
-    for (const leg of j.legs) {
-      if (leg.kind === "transit") {
-        ride++;
-        const colour = leg.line && leg.line.color ? "#" + leg.line.color : MODE[leg.modeKey] || MODE.transit;
-        const stops = leg.stops.length >= 2 ? leg.stops : [{ name: leg.from, dep: leg.dep }, { name: leg.to, arr: leg.arr }];
-        let prev = null;
-        stops.forEach((s, k) => {
-          const at = s.dep || s.arr;
-          cells.push({ type: "stop", s, at, perHour: leg.perHour, ride, colour, first: k === 0, last: k === stops.length - 1, dots: prev == null ? 0 : Math.max(0, minutesOf(at) - prev) });
-          prev = minutesOf(at);
-        });
-      } else if (leg.duration >= 60) {
-        cells.push({ type: leg.kind === "street" ? "walk" : leg.kind === "transfer" ? "change" : "wait", n: Math.round(leg.duration / 60) });
-      }
-    }
+    const groups = [...new Set(lines.map((l) => l.group))];
+    lines.forEach((l) => {
+      if (l.cls === "chant") return;
+      const c = cellFor(l);
+      if (!c) return;
+      cells.push({ ...c, line: l, ride: groups.indexOf(l.group),
+        colour: l.ink && /^[0-9a-f]{6}$/i.test(l.ink) ? "#" + l.ink : l.mode ? MODE[l.mode] || MODE.transit : MUTED });
+    });
+    // First and last drawn line of each stanza: flag and underline.
+    cells.forEach((c, i) => {
+      if (c.type !== "stop") return;
+      const same = (d) => cells[i + d] && cells[i + d].type === "stop" && cells[i + d].line.group === c.line.group;
+      c.first = !same(-1); c.last = !same(1) && !c.first;
+    });
 
-    // Fit the cells to a grid on the card.
-    const AW = 540, AH = 286, top = 82;
-    let s = 92, cols, rows;
-    for (; s > 18; s -= 2) { cols = Math.floor(AW / s); rows = Math.ceil(cells.length / cols); if (rows * s <= AH) break; }
-    cols = Math.min(cols, cells.length);
-    rows = Math.ceil(cells.length / cols);
-    const k = s / 62, x0 = (W - cols * s) / 2, y0 = top + (AH - rows * s) / 2;
-    const centre = (i) => [x0 + (i % cols + 0.5) * s, y0 + (Math.floor(i / cols) + 0.5) * s];
+    // Fit the cells to a grid on the card, leaving the foot for the chant.
+    const A = { x: 30, y: 78, w: 540, h: chant ? 262 : 286 };
+    let s = 92, pos = null;
+    for (; s >= 16 && !(pos = layoutCells(st.layout, cells.length, s, A)); s -= 2);
+    if (!pos) for (s = 92; s >= 12 && !(pos = layoutCells("grid", cells.length, s, A)); s -= 2);
+    pos = pos || [];
+    const k = s / 62;
+    const centre = (i) => pos[i] || [W / 2, H / 2];
 
-    // Front
     const uidF = uidFor("f");
     let front = text(30, 44, opts.title || "", 20, INK);
     front += text(W - 30, 44, `${numeric(j.dep)} → ${numeric(j.arr)}`, 12, MUTED, ` text-anchor="end"`);
     front += handLine(30, 56, W - 30, 56, rngFrom(fnv("rule") ^ vmix ^ tmix), MUTED, 0.6, 0.6);
-    // Threads first, under the marks.
-    for (let rd = 0; rd <= ride; rd++) {
-      const idx = cells.map((c, i) => c.type === "stop" && c.ride === rd ? i : -1).filter((i) => i >= 0);
-      if (idx.length < 2) continue;
+    // Threads first, under the marks: one per stanza, through its lines.
+    groups.forEach((g, gi) => {
+      const idx = cells.map((c, i) => c.type === "stop" && c.ride === gi ? i : -1).filter((i) => i >= 0);
+      if (idx.length < 2) return;
       const pts = densify(idx.map(centre), false, 5);
-      front += stroke(wobble(pts, rngFrom(fnv("thread" + rd) ^ vmix ^ tmix), 1.2, false), cells[idx[0]].colour, 1.6 * k, ` opacity="0.55"`);
-    }
+      front += stroke(wobble(pts, rngFrom(fnv("thread" + gi) ^ vmix ^ tmix), 1.2, false), cells[idx[0]].colour, 1.6 * k, ` opacity="0.55"`);
+    });
     cells.forEach((c, i) => {
       const [cx, cy] = centre(i);
       if (c.type === "stop") {
-        const g = sig(c.s.name);
+        const t = c.text, ls = letters(t);
+        const words = t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
         front += mark(cx, cy, k, {
-          kind: kindOf(c.s.name), R: (5 + Math.min(g.length, 24) / 24 * 12) * k, syllables: g.syllables, doubled: g.doubled,
-          colour: c.colour, angle: ANGLES[c.ride % ANGLES.length], first: c.first, last: c.last, dots: c.dots,
-          initial: g.initial, seed: g.hash ^ vmix ^ atMix(c.at) ^ fnv("#" + c.perHour),
+          kind: KIND_BY_CLS[c.line.cls] || kindOf(t), R: (5 + Math.min(ls.length, 40) / 40 * 12) * k,
+          syllables: words.length, doubled: /([a-z])\1/.test(ls),
+          colour: c.colour, angle: ANGLES[c.ride % ANGLES.length], first: c.first, last: c.last, tech: st.tech,
+          dots: Math.round(c.line.drift || 0), initial: ls[0], seed: fnv(t) ^ vmix ^ tmix,
         }, uidF);
+        if (c.line.cls === "neo" && s >= 34) front += text(cx, cy + s * 0.47, t.split(/\s+/)[0], (7 * k + 2).toFixed(1), INK, ` text-anchor="middle"`);
       } else {
         front += between(c.type, c.n, cx, cy, s, k, rngFrom(fnv(c.type + i) ^ vmix ^ tmix));
       }
     });
+    if (chant) {
+      const size = Math.max(7, Math.min(13, 540 / (chant.length * 0.55)));
+      front += text(W / 2, H - 22, chant, size.toFixed(1), MUTED, ` text-anchor="middle" letter-spacing="0.5"`);
+    }
 
+    front += border(st.border, rngFrom(fnv("border") ^ tmix));
     return frame(`pc${run}f`, front);
   }
 

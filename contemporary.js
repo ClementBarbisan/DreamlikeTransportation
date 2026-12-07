@@ -4,6 +4,8 @@
  * Station names never appear: they are hinted at ("saint something", "corridors", "c—", "11 letters"),
  * their letters choose the everyday things, and one invented word is fused from syllables of the
  * first and last stops. Times stay as timestamps; the phone battery drains with the minutes.
+ * Distance between stops (straight line) shapes the lines: near hops are terse and hug the margin,
+ * far hops drift right, open a row of dots and speak the distance; the close says how far it all went.
  * Same trip, same departure → same poem.
  * Exposes window.TripContemporary = { compose } → { title, subtitle, stanzas: [{ kind, lines: [{ parts, stamp, cls, indent }] }] }. */
 (function () {
@@ -62,15 +64,19 @@
       event: ["{ref}. nobody.", "{ref}. {thing}.", "{ref}. the doors sigh.", "{ref}. i look up. i look down.",
         "{ref}. someone leaves with {thing}.", "{ref}."],
       alight: ["{ref}. off.", "{ref}. mine.", "{ref}. i step out before it stops."],
+      // The hop from the previous stop decides the wording: a breath, or a long stretch of window.
+      near: ["{ref}. already.", "{ref}, a breath after the last.", "{ref}. close enough to touch.", "{ref}. we barely moved."],
+      far: ["{ref}. {dist} of window.", "{ref}, {dist} later.", "{ref}. the city stretches, {dist}.", "{dist} of nothing, then {ref}."],
       listHead: ["{line}:", "inventory, {line}"],
       listLast: "me, {ref}",
-      cascade: ["{line}.", "{count} stops.", "{thing} at {ref}.", "{thought}.", "gone by {ref2}."],
+      cascade: ["{line}.", "{count} stops, {dist}.", "{thing} at {ref}.", "{thought}.", "gone by {ref2}."],
       thought: ["thinking of texting you. not texting you", "same sentence, four times", "someone's music, leaking, good",
         "my reflection looks away first", "the group chat, muted, alive", "how many of these this year"],
       change: ["change. {n} minutes of arrows.", "stairs, {n} minutes. legs with opinions."],
       wait: ["{n} minutes. the screen says 2 min. it lies.", "waiting, {n}. checking the time, {n}."],
       arrive: ["here.", "'here', i text.", "arrived. that's the plot."],
       total: ["{total} minutes. ~{songs} songs.", "{total} minutes, {changes}.", "{total} minutes i don't want back."],
+      distance: ["{dist} from where i started.", "{dist}, and i didn't move a muscle.", "{dist} carried like a parcel."],
       changes: (n) => n === 0 ? "no change" : n === 1 ? "one change" : n + " changes",
       tod: { morning: "already somewhere.", day: "the afternoon, an open tab.", evening: "the evening, an unopened tab.", night: "everyone asleep but the way back." },
       locale: "en-GB",
@@ -106,20 +112,31 @@
       event: ["{ref}. personne.", "{ref}. {thing}.", "{ref}. les portes soupirent.", "{ref}. je lève les yeux. je les baisse.",
         "{ref}. quelqu’un part avec {thing}.", "{ref}."],
       alight: ["{ref}. descendre.", "{ref}. le mien.", "{ref}. je sors avant l’arrêt."],
+      near: ["{ref}. déjà.", "{ref}, un souffle après l’autre.", "{ref}. si près qu’on pourrait toucher.", "{ref}. on a à peine bougé."],
+      far: ["{ref}. {dist} de vitre.", "{ref}, {dist} plus tard.", "{ref}. la ville s’étire, {dist}.", "{dist} de rien, puis {ref}."],
       listHead: ["{line} :", "inventaire, {line}"],
       listLast: "moi, {ref}",
-      cascade: ["{line}.", "{count} arrêts.", "{thing} à {ref}.", "{thought}.", "parti à {ref2}."],
+      cascade: ["{line}.", "{count} arrêts, {dist}.", "{thing} à {ref}.", "{thought}.", "parti à {ref2}."],
       thought: ["penser t’écrire. ne pas t’écrire", "la même phrase, quatre fois", "la musique de quelqu’un, qui fuit, bien",
         "mon reflet détourne les yeux le premier", "le groupe, en sourdine, vivant", "combien de ceux-là cette année"],
       change: ["correspondance. {n} minutes de flèches.", "escaliers, {n} minutes. des jambes qui ont un avis."],
       wait: ["{n} minutes. l’écran dit 2 min. il ment.", "attendre, {n}. regarder l’heure, {n}."],
       arrive: ["ici.", "« ici », j’écris.", "arrivé·e. c’est toute l’intrigue."],
       total: ["{total} minutes. ~{songs} chansons.", "{total} minutes, {changes}.", "{total} minutes que je ne veux pas récupérer."],
+      distance: ["{dist} depuis le départ.", "{dist}, sans bouger un muscle.", "{dist} transporté·e comme un colis."],
       changes: (n) => n === 0 ? "sans changement" : n === 1 ? "un changement" : n + " changements",
       tod: { morning: "déjà quelque part.", day: "l’après-midi, un onglet ouvert.", evening: "le soir, un onglet pas encore ouvert.", night: "tout le monde dort sauf le retour." },
       locale: "fr-FR",
     },
   };
+
+  // Distances: "350 m", "1.4 km" / "1,4 km". Bands: 0 near (<500 m), 1 usual, 2 far (>1.8 km).
+  const NEAR = 500, FAR = 1800;
+  function distWord(L, m) {
+    if (m < 950) return Math.max(10, Math.round(m / 10) * 10) + " m";
+    return (m / 1000).toLocaleString(L.locale, { maximumFractionDigits: m < 10000 ? 1 : 0 }) + " km";
+  }
+  const band = (m) => !m ? 1 : m < NEAR ? 0 : m > FAR ? 2 : 1;
 
   function colourWord(L, hex) {
     if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return "";
@@ -192,10 +209,11 @@
 
   function compose(j, opts) {
     const L = LANG[opts.lang] || LANG.en;
-    // The seed is the station names plus the moment of departure (HH:MM): the same route
-    // leaving at another minute gives another poem, while each station keeps its own identity.
+    // The seed is the station names, the moment of departure (HH:MM) and the trip's distance
+    // (to the nearest 100 m): the same route leaving at another minute, or a route that winds
+    // further, gives another poem, while each station keeps its own identity.
     const departure = numeric(j.dep);
-    const key = (j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((s) => s.name) : []).join("|") || j.from + "|" + j.to) + "@" + departure;
+    const key = (j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((s) => s.name) : []).join("|") || j.from + "|" + j.to) + "@" + departure + "~" + Math.round((j.distance || 0) / 100);
     const variation = opts.variation || 0;
     const vmix = Math.imul(variation, 0x9e3779b1);
     const seed = (fnv(key) ^ vmix) >>> 0;
@@ -217,6 +235,8 @@
     const ref = (s) => refFor(L, s.name, rngFrom(sig(s).hash ^ vmix));
     const thing = (s) => thingFor(L, s.name, rngFrom(fnv(s.name + "#t") ^ vmix), variation);
     const nameDrift = (s) => (sig(s).length % 5) * 1.2;
+    // The further from the previous stop, the further right the line sits.
+    const hopDrift = (s) => s && s.dist ? Math.min(6, s.dist / 700) : 0;
     // A doubled letter (ll, ss, rr…) makes the line stutter on the name's own syllable.
     const stutter = (line, s) => {
       if (sig(s).doubled) line.parts.push({ t: "  " + sig(s).shard + " " + sig(s).shard, cls: "shard" });
@@ -270,8 +290,13 @@
         if (form === "log") {
           lines.push(stutter(stampLine(first.dep || first.arr, pick(L.board), { line, thing: thing(first) }), first));
           inner.forEach((s, k) => {
-            if (inner.length > 6 && k % 2) return; // long rides: every other stop, the rest is silence
-            lines.push(erode(stutter(stampLine(s.dep || s.arr, pick(L.event), { ref: ref(s), thing: thing(s) }, { indent: nameDrift(s) }), s), s));
+            if (inner.length > 6 && k % 2 && band(s.dist) < 2) return; // long rides: every other stop, the rest is silence
+            // Distance from the previous stop: near hops stay close to the margin and terse,
+            // far ones drift right, open a blank stretch of dots and speak of the distance.
+            const b = band(s.dist);
+            if (b === 2) lines.push(textLine(Array(Math.min(7, Math.round(s.dist / 1000) + 1)).fill("·").join(" "), {}, { cls: "marks", indent: hopDrift(s) }));
+            const tpl = pick(b === 0 ? L.near : b === 2 ? L.far : L.event);
+            lines.push(erode(stutter(stampLine(s.dep || s.arr, tpl, { ref: ref(s), thing: thing(s), dist: distWord(L, s.dist) }, { indent: nameDrift(s) + hopDrift(s) }), s), s));
           });
           lines.push(stutter(stampLine(last.arr || last.dep, pick(L.alight), { ref: ref(last) }), last));
         } else if (form === "list") {
@@ -282,20 +307,20 @@
             let it = thing(s);
             for (let shift = 1; seen.has(it) && shift < 4; shift++) it = thingFor(L, s.name, rngFrom(fnv(s.name + "#t") ^ vmix), variation + shift);
             seen.add(it);
-            lines.push(stutter(textLine(it, {}, { cls: "item", indent: nameDrift(s) * 0.6 }), s));
+            lines.push(stutter(textLine(it, {}, { cls: "item", indent: nameDrift(s) * 0.6 + hopDrift(stops[k + 1]) }), s));
           });
           lines.push(textLine(L.listLast, { ref: ref(last) }, { cls: "item", indent: 3 }));
         } else {
           // Cascade: one clause per line, each a step further right.
           const a = inner[Math.floor(r() * Math.max(1, inner.length / 2))] || first;
           const b = inner[inner.length - 1 - Math.floor(r() * Math.max(1, inner.length / 2))] || last;
-          const vars = { line, count: stops.length - 1, ref: ref(a), ref2: ref(b === a ? last : b), thing: thing(a), thought: { t: pick(L.thought), cls: "strike" } };
-          L.cascade.forEach((tpl, k) => lines.push(textLine(tpl, vars, { indent: k * 1.4 })));
+          const vars = { line, count: stops.length - 1, dist: distWord(L, leg.distance || 0), ref: ref(a), ref2: ref(b === a ? last : b), thing: thing(a), thought: { t: pick(L.thought), cls: "strike" } };
+          L.cascade.forEach((tpl, k) => lines.push(textLine(leg.distance ? tpl : tpl.replace(", {dist}", ""), vars, { indent: k * 1.4 })));
           lines.push(textLine("{time}", { time: tm(last.arr || last.dep) }, { indent: L.cascade.length * 1.4 }));
         }
         battery = Math.max(1, battery - Math.max(1, Math.round(mins(leg.duration) / 3)));
         lines.push(batteryLine());
-        stanzas.push({ kind: "plain", lines });
+        stanzas.push({ kind: "plain", lines, ink: leg.line.color || null, mode: leg.modeKey });
       } else if (leg.duration >= 60) {
         const n = mins(leg.duration);
         const kind = leg.kind === "transfer" ? "change" : leg.kind === "wait" ? "wait" : "walk";
@@ -323,6 +348,7 @@
         stampLine(j.arr, pick(L.arrive), {}),
         textLine(invent(firstStop, lastStop, rngFrom(seed ^ 0x5eed), forbidden), {}, { cls: "neo", indent: 4.5 }),
         textLine(pick(L.total), { total, songs: Math.max(1, Math.round(total / 3.5)), changes: L.changes(j.transfers) }, { indent: 1.5 }),
+        ...(j.distance ? [textLine(pick(L.distance), { dist: distWord(L, j.distance) }, { indent: 2 + Math.min(4, j.distance / 4000) })] : []),
         textLine(L.tod[tod], {}, { indent: 3 }),
         textLine(chant, {}, { cls: "chant" }),
       ],

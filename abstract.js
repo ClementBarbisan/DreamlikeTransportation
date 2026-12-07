@@ -6,7 +6,9 @@
  *  - the minute of each stop (0–59) places its line across the page; minutes elapsed become vertical space;
  *  - one permutation block per ride (three words rotating, after Brion Gysin);
  *  - some lines are partly erased; walks, changes and waits are rows of marks, one per minute;
- *  - the arrival hour gives the last word, the total duration a lone numeral.
+ *  - the straight-line distance from the previous stop: far hops get more words, more blank space before
+ *    them and fade (more letters erased); near hops shrink to one or two words;
+ *  - the arrival hour gives the last word, the total duration a lone numeral, the total distance another.
  * Exposes window.TripAbstract = { compose } → { title, subtitle, layout: "field", items }. */
 (function () {
   "use strict";
@@ -167,10 +169,11 @@
   // ---------- composition ----------
   function compose(j, opts) {
     const L = LEX[opts.lang] || LEX.en;
-    // The seed is the station names plus the moment of departure (HH:MM): the same route
-    // leaving at another minute gives another poem, while each station keeps its own identity.
+    // The seed is the station names, the moment of departure (HH:MM) and the trip's distance
+    // (to the nearest 100 m): the same route leaving at another minute, or a route that winds
+    // further, gives another poem, while each station keeps its own identity.
     const departure = numeric(j.dep);
-    const key = (j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((s) => s.name) : []).join("|") || j.from + "|" + j.to) + "@" + departure;
+    const key = (j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((s) => s.name) : []).join("|") || j.from + "|" + j.to) + "@" + departure + "~" + Math.round((j.distance || 0) / 100);
     const variation = opts.variation || 0;
     const vmix = Math.imul(variation, 0x9e3779b1);
     const seed = (fnv(key) ^ vmix) >>> 0;
@@ -189,16 +192,22 @@
     let lastMin = minutesOf(j.dep);
     // x: where on the line (0–1), from the minute of the hour; gap: blank space from minutes elapsed.
     // Across the page: mostly where the name's initial sits in the alphabet, nudged by the minute.
-    const place = (at, name) => {
+    // Distance band from the previous stop: 0 under 500 m, 1 under 1.5 km, 2 under 4 km, 3 beyond.
+    const band = (m) => !m ? 1 : m < 500 ? 0 : m < 1500 ? 1 : m < 4000 ? 2 : 3;
+    let group = -1, ink = null, mode = null;
+    const place = (at, name, dist) => {
       const m = minutesOf(at);
-      const gap = Math.max(0, Math.min(10, m - lastMin));
+      const gap = Math.max(0, Math.min(10, m - lastMin)) + (dist ? band(dist) * 0.8 : 0);
       lastMin = Math.max(lastMin, m);
       const minute = hm(at)[1] / 59;
       return { x: name ? 0.75 * sig(name).position + 0.25 * minute : minute, gap };
     };
-    const push = (text, at, extra) => items.push({ text, ...place(at, extra && extra.nm), ...extra });
+    const push = (text, at, extra) => items.push({ text, ...place(at, extra && extra.nm, extra && extra.dist), group, ink, mode, ...extra });
 
     for (const leg of j.legs) {
+      group++;
+      ink = leg.kind === "transit" ? (leg.line && leg.line.color) || null : null;
+      mode = leg.kind === "transit" ? leg.modeKey : null;
       if (leg.kind === "transit") {
         const stops = leg.stops;
         const hue = hueWord(L, leg.line && leg.line.color);
@@ -208,26 +217,28 @@
           const at = s.dep || s.arr;
           const sr = localRng(s.name);
           const w = wordsFrom(L, s.name, sr, variation);
-          const nm = s.name;
+          const nm = s.name, dist = s.dist, b = band(dist);
           const next = stops[k + 1] || stops[k - 1] || s;
           const roll = sr();
           if (!permDone && stops.length > 2 && k > 0 && roll < 0.3) {
             // Permutation block: three words from this name, rotating.
             permDone = true;
             const t = [w.n(), w.n(), w.n()];
-            push(t.join(" "), at, { cls: "perm", nm }, s.name);
-            items.push({ text: [t[1], t[2], t[0]].join(" "), x: items[items.length - 1].x + 0.05, gap: 0, cls: "perm" });
-            items.push({ text: [t[2], t[0], t[1]].join(" "), x: items[items.length - 1].x + 0.05, gap: 0, cls: "perm" });
+            push(t.join(" "), at, { cls: "perm", nm, dist }, s.name);
+            items.push({ text: [t[1], t[2], t[0]].join(" "), x: items[items.length - 1].x + 0.05, gap: 0, cls: "perm", group, ink, mode });
+            items.push({ text: [t[2], t[0], t[1]].join(" "), x: items[items.length - 1].x + 0.05, gap: 0, cls: "perm", group, ink, mode });
           } else if (roll < 0.55) {
-            // As many words as the name has syllables; a doubled letter repeats the last one.
-            let ph = L.phrase(w, Math.min(4, sig(nm).syllables), sr);
+            // Words from the name's syllables, stretched or shrunk by the distance travelled to get here;
+            // a doubled letter repeats the last one.
+            let ph = L.phrase(w, Math.max(1, Math.min(4, Math.ceil(sig(nm).syllables / 2) + b - 1)), sr);
             if (sig(nm).doubled) ph += " " + ph.split(" ").pop();
-            push(ph, at, { nm }, s.name);
+            push(ph, at, { nm, dist }, s.name);
           } else if (roll < 0.8) {
             const neo = fuse(s.name, next.name, sr, forbidden);
-            push(sr() < 0.5 ? neo : neo + "  " + w.n(), at, { cls: "neo", nm }, s.name + " + " + next.name);
+            push(sr() < 0.5 && b < 2 ? neo : neo + "  " + w.n(), at, { cls: "neo", nm, dist }, s.name + " + " + next.name);
           } else {
-            push(erase(L.phrase(w, 3, sr), sr, 0.6), at, { cls: "erased", nm }, s.name);
+            // The further the hop, the more the line fades.
+            push(erase(L.phrase(w, 3, sr), sr, 0.78 - 0.12 * b), at, { cls: "erased", nm, dist }, s.name);
           }
         });
       } else if (leg.duration >= 60) {
@@ -251,6 +262,10 @@
     push(fuse(j.to, j.from, dr, forbidden), j.arr, { cls: "neo" }, j.to + " + " + j.from);
     items.push({ text: hourWord(L, j.arr) + ".", x: Math.min(0.92, items[items.length - 1].x + 0.12), gap: 1.5 });
     items.push({ text: String(Math.round(j.duration / 60)), x: 0.92, gap: 1, cls: "num" });
+    if (j.distance) {
+      const km = (j.distance / 1000).toLocaleString(opts.lang === "fr" ? "fr-FR" : "en-GB", { maximumFractionDigits: 1 });
+      items.push({ text: km + " km", x: 0.86, gap: 0.5, cls: "num" });
+    }
 
     // The title depends only on the departure and arrival names: same two ends, same title.
     const from = (j.ends && j.ends.from) || j.from, to = (j.ends && j.ends.to) || j.to;

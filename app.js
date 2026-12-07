@@ -154,6 +154,13 @@
     if (/FUNICULAR|AERIAL|CABLE/.test(mode)) return "cable";
     return "transit";
   }
+  // Great-circle distance in metres between two places with lat/lon (0 if either is unknown).
+  function metres(a, b) {
+    if (!a || !b || a.lat == null || b.lat == null) return 0;
+    const rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+    return Math.round(6371000 * 2 * Math.asin(Math.sqrt(h)));
+  }
   const STREET_MODE = { WALK: "walking", BIKE: "bike", BIKE_RENTAL: "bike", CAR: "car", CAR_PARKING: "car", RENTAL: "bike" };
 
   function simplify(it, labels) {
@@ -170,11 +177,13 @@
       }
       const base = { duration: l.duration, dep: start, arr: end, from: name(l.from), to: name(l.to) };
       if (isTransit(l)) {
-        const stops = [l.from, ...(l.intermediateStops || []), l.to].map((s) => ({
+        // dist: metres in a straight line from the previous stop of this ride (0 for the first).
+        const stops = [l.from, ...(l.intermediateStops || []), l.to].map((s, k, all) => ({
           name: s.name, dep: localDT(s.departure, s.tz), arr: localDT(s.arrival, s.tz),
+          dist: k ? metres(all[k - 1], s) : 0,
         }));
         legs.push({
-          ...base, kind: "transit", modeKey: modeKey(l.mode), stops,
+          ...base, kind: "transit", modeKey: modeKey(l.mode), stops, distance: stops.reduce((a, s) => a + s.dist, 0),
           line: {
             code: l.routeShortName || l.displayName || l.tripShortName || "",
             color: l.routeColor, textColor: l.routeTextColor,
@@ -187,10 +196,11 @@
       } else {
         // A walk between two transit legs is a change of platform or station.
         const between = i > 0 && i < it.legs.length - 1 && isTransit(it.legs[i - 1]) && isTransit(it.legs[i + 1]);
-        legs.push({ ...base, kind: between ? "transfer" : "street", mode: STREET_MODE[l.mode] || "walking" });
+        legs.push({ ...base, kind: between ? "transfer" : "street", mode: STREET_MODE[l.mode] || "walking", distance: l.distance || metres(l.from, l.to) });
       }
     });
     return {
+      distance: legs.reduce((a, l) => a + (l.distance || 0), 0),
       dep: localDT(it.startTime, it.legs[0].from.tz), arr: localDT(it.endTime, it.legs[it.legs.length - 1].to.tz),
       duration: it.duration, transfers: it.transfers || 0,
       from: name(it.legs[0].from), to: name(it.legs[it.legs.length - 1].to),
@@ -294,7 +304,7 @@
       Promise.all(missing.map(perHourFor)).then(() => { if (state.journeys[state.index] === j) renderPostcard(); });
       return;
     }
-    lastCard = TripPostcard.render(j, { title: state.poem.title });
+    lastCard = TripPostcard.render(j, { title: state.poem.title, poem: state.poem });
     $("#pc-front").innerHTML = lastCard;
   }
   function download(name, blob) {
