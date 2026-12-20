@@ -11,7 +11,7 @@ Sets up everything the site needs on a new machine:
 Usage:   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoService] [-Model gemma3:4b] [-BindHost 0.0.0.0] [-Port 8765]
 #>
 param(
-  [string]$Model = $(if ($env:POEM_MODEL) { $env:POEM_MODEL } else { "gemma3:4b" }),
+  [string]$Model = $(if ($env:POEM_MODEL) { $env:POEM_MODEL } else { "gemma3:12b" }),
   [string]$BindHost = $(if ($env:HOST) { $env:HOST } else { "0.0.0.0" }),
   [int]$Port = $(if ($env:PORT) { [int]$env:PORT } else { 8765 }),
   [string]$OllamaUrl = $(if ($env:OLLAMA_URL) { $env:OLLAMA_URL } else { "http://localhost:11434" }),
@@ -107,7 +107,8 @@ Write-Host "Wrote $runner"
 
 if (-not $NoService) {
   Write-Step "Scheduled task '$TaskName' (starts the server at logon)"
-  $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$runner`"" -WorkingDirectory $AppDir
+  # conhost --headless: no console window, so closing a window or Ctrl+C cannot stop the server.
+  $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless cmd.exe /c `"$runner`"" -WorkingDirectory $AppDir
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
