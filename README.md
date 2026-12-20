@@ -55,8 +55,7 @@ ollama create dreamlike-poet -f poet.Modelfile
 
 The same model also designs the postcard, in the manner of hand-drawn data postcards: it
 chooses what each mark's shape, size and strokes encode, the paper, layout, pencil technique
-and border, and writes the note on the back. The page then draws one mark per stop from the real
-trip data, with a legend on the back that explains the encoding actually used.
+and border. The page then draws one mark per stop from the real trip data.
 
 If the model is unreachable or answers badly, the page falls back to the built-in
 generators (`contemporary.js`, `abstract.js`). Opening `index.html` without the server

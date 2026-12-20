@@ -401,43 +401,9 @@
   // The model picks the encoding (what shape, size and ticks mean), the paper, layout, technique, hand
   // and border, and writes the note. The marks themselves come from the real trip: one per stop,
   // footprints for walks, waves for changes, circles for waits, dotted tracks for long hops.
-  // The back carries the legend, written from the encoding that was actually used, and the note.
   const PAPER_BY_NAME = { cream: 0, blue: 1, kraft: 2, mint: 3, pink: 4, grey: 5, yellow: 6, lilac: 7 };
   const RIDE_SHAPES = ["place", "gare", "mairie", "saint", "porte", "pont"];
   const POS_SHAPES = { first: "mairie", mid: "place", last: "gare" };
-  const LEGEND = {
-    en: {
-      head: "how to read this card", to: "to:", ride: "ride", line: (c) => c ? "line " + c : "line",
-      kind: { saint: "a saint's name", gare: "a station", mairie: "a town hall", porte: "a gate", pont: "a bridge", place: "a square", plain: "any other name" },
-      pos: { first: "where i got on", mid: "a stop on the way", last: "where i got off" },
-      size: { distance: "size: metres from the stop before", letters: "size: letters in the name", minutes: "size: minutes since the stop before" },
-      ticks: { minutes: "strokes: one per minute since the stop before", words: "strokes: one per word of the name" },
-      flag: "flag: on board · underline: off", doubled: "double outline: a doubled letter (ll, ss…)", initial: "small letter: the name's initial",
-      walk: "footprints: one per minute on foot", change: "wave: a change, one curve per minute", wait: "circles: one per minute waiting", far: "dots: one per km of a long hop",
-      colour: "colour: the line taken",
-    },
-    fr: {
-      head: "comment lire cette carte", to: "à :", ride: "trajet", line: (c) => c ? "ligne " + c : "ligne",
-      kind: { saint: "un nom de saint", gare: "une gare", mairie: "une mairie", porte: "une porte", pont: "un pont", place: "une place", plain: "un autre nom" },
-      pos: { first: "là où je monte", mid: "un arrêt en route", last: "là où je descends" },
-      size: { distance: "taille : mètres depuis l’arrêt d’avant", letters: "taille : lettres du nom", minutes: "taille : minutes depuis l’arrêt d’avant" },
-      ticks: { minutes: "traits : un par minute depuis l’arrêt d’avant", words: "traits : un par mot du nom" },
-      flag: "drapeau : je monte · souligné : je descends", doubled: "double contour : une lettre doublée (ll, ss…)", initial: "petite lettre : l’initiale du nom",
-      walk: "pas : un par minute à pied", change: "vague : une correspondance, une ondulation par minute", wait: "cercles : un par minute d’attente", far: "points : un par km d’un long trajet",
-      colour: "couleur : la ligne empruntée",
-    },
-  };
-
-  function wrap(s, max) {
-    const out = [];
-    let cur = "";
-    for (const w of s.split(/\s+/)) {
-      if (cur && (cur + " " + w).length > max) { out.push(cur); cur = w; } else cur = cur ? cur + " " + w : w;
-    }
-    if (cur) out.push(cur);
-    return out;
-  }
-
   // The trip as cells, in order.
   function tripCells(j) {
     const cells = [];
@@ -474,7 +440,6 @@
   }
 
   function renderDesigned(j, d, opts) {
-    const L = LEGEND[opts.lang] || LEGEND.en;
     const vmix = Math.imul(opts.variation || 0, 0x9e3779b1);
     const stations = j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((x) => x.name) : []);
     const st = styleFor(stations.length ? stations : [j.from, j.to]);
@@ -511,55 +476,7 @@
     });
     front += border(d.border, rngFrom(seedOf("border")));
 
-    // ----- back: legend on the left, note, stamp and address on the right -----
-    const uidB = uidFor("b");
-    const gk = 0.5, lx = 34, tx = 72;
-    const rows = [];
-    const sample = (p) => (cx, cy) => mark(cx, cy, gk, { R: 10 * gk, syllables: 0, doubled: false, colour: MUTED, angle: 45, tech: d.fill, dots: 0, seed: seedOf("legend" + rows.length), kind: "plain", ...p }, uidB);
-    const stopCells = cells.filter((c) => c.type === "stop");
-    const has = (t) => cells.some((c) => c.type === t);
-    // Shapes (and, when shapes follow the ride, colours too).
-    if (d.shape === "ride") {
-      rides.forEach((ri) => { const c = stopCells.find((x) => x.ride === ri); rows.push([sample({ kind: RIDE_SHAPES[ri % RIDE_SHAPES.length], colour: c.colour, angle: ANGLES[ri % ANGLES.length] }), `${L.ride} ${ri + 1}: ${L.line(c.code)}`]); });
-    } else {
-      const kinds = d.shape === "position" ? ["first", "mid", "last"] : [...new Set(stopCells.map((c) => kindOf(c.name)))];
-      kinds.forEach((kd) => rows.push([sample({ kind: d.shape === "position" ? POS_SHAPES[kd] : kd }), d.shape === "position" ? L.pos[kd] : L.kind[kd]]));
-      rides.forEach((ri) => { const c = stopCells.find((x) => x.ride === ri); rows.push([sample({ colour: c.colour, angle: ANGLES[ri % ANGLES.length] }), `${L.colour.split(":")[0]}: ${L.line(c.code)}`]); });
-    }
-    rows.push([(cx, cy) => sample({ R: 5 * gk })(cx - 7, cy) + sample({ R: 15 * gk })(cx + 6, cy), L.size[d.size]]);
-    if (d.ticks !== "none") rows.push([sample({ syllables: 5 }), L.ticks[d.ticks]]);
-    rows.push([sample({ first: true, last: true }), L.flag]);
-    if (stopCells.some((c) => /([a-z])\1/.test(letters(c.name)))) rows.push([sample({ doubled: true }), L.doubled]);
-    rows.push([sample({ initial: "a" }), L.initial]);
-    ["walk", "change", "wait", "far"].forEach((t) => { if (has(t)) rows.push([(cx, cy) => between(t, 4, cx, cy, 44, 0.55, rngFrom(seedOf("lg" + t))), L[t]]); });
-
-    let back = text(lx, 44, L.head, 15, INK);
-    back += handLine(lx, 54, 300, 54, rngFrom(seedOf("bl")), MUTED, 0.6, 0.6);
-    // Each row as tall as its label; rows that no longer fit are left out.
-    let y = 78;
-    for (const [draw, label] of rows) {
-      const lines = wrap(label, 44).slice(0, 2);
-      const h = 13 + lines.length * 12;
-      if (y + h > H - 26) break;
-      back += draw(lx + 12, y + (lines.length - 1) * 5.5);
-      lines.forEach((ln, li) => { back += text(tx, y + 4 + li * 12, ln, 10.5, INK); });
-      y += h;
-    }
-    // Divider, stamp, note, address.
-    const dx = 330;
-    back += handLine(dx, 30, dx, H - 30, rngFrom(seedOf("div")), MUTED, 0.8, 0.8);
-    const sx = W - 96, sy = 28;
-    back += `<rect x="${sx}" y="${sy}" width="66" height="78" fill="none" stroke="${MUTED}" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>`;
-    back += sample({ R: 18 * gk * 1.4, colour: stopCells.length ? stopCells[0].colour : MUTED, kind: d.shape === "ride" ? RIDE_SHAPES[0] : "place", tech: d.fill })(sx + 33, sy + 34);
-    back += text(sx + 33, sy + 68, `${j.dep.slice(6, 8)}.${j.dep.slice(4, 6)}`, 10, MUTED, ` text-anchor="middle"`);
-    wrap(d.note || "", 30).slice(0, 9).forEach((ln, i) => { back += text(dx + 20, 140 + i * 17, ln, 12, INK); });
-    const lastStop = stopCells.length ? stopCells[stopCells.length - 1].name : j.to;
-    const ad = H - 70;
-    back += text(dx + 20, ad, `${L.to} ${letters(lastStop)[0]}— · ${letters(lastStop).length} ${opts.lang === "fr" ? "lettres" : "letters"}`, 12, INK);
-    [ad + 14, ad + 34].forEach((y) => { back += handLine(dx + 20, y, W - 34, y, rngFrom(seedOf("ad" + y)), MUTED, 0.6, 0.6); });
-    back += border(d.border, rngFrom(seedOf("border")));
-
-    return { front: frame(`pc${run}f`, front), back: frame(`pc${run}b`, back) };
+    return { front: frame(`pc${run}f`, front) };
   }
 
   window.TripPostcard = { render, renderDesigned };

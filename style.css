@@ -247,5 +247,4 @@ button:disabled { opacity: 0.5; cursor: progress; }
 /* While the model writes the poem */
 .poem.writing .writing-note { color: var(--muted); font-style: italic; animation: writing 1.6s ease-in-out infinite; }
 @keyframes writing { 50% { opacity: 0.35; } }
-.postcard .card + .card { margin-top: 22px; transform: rotate(0.5deg); }
 .postcard .card .writing-note { line-height: 1.5; padding: 48px 32px; margin: 0; color: var(--muted); font-style: italic; animation: writing 1.6s ease-in-out infinite; }

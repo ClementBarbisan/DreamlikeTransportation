@@ -353,7 +353,7 @@
   }
 
   // The model designs the card (what each mark encodes, paper, layout, note); postcard.js draws it from the trip.
-  let lastBack = null, cardRequest = 0;
+  let cardRequest = 0;
   async function renderPostcard() {
     const box = $("#postcard");
     const j = state.journeys[state.index];
@@ -361,17 +361,12 @@
     const id = ++cardRequest, lang = $("#lang").value;
     if (!state.noModel) {
       $("#pc-front").innerHTML = `<p class="writing-note">${lang === "fr" ? "la carte se dessine…" : "the card is being drawn…"}</p>`;
-      $("#pc-back").hidden = true;
       try {
         const design = await askModel(j, lang, "", "api/card");
         if (id !== cardRequest || state.journeys[state.index] !== j) return;
         const card = TripPostcard.renderDesigned(j, design, { lang, title: state.poem.title });
         lastCard = card.front;
-        lastBack = card.back;
         $("#pc-front").innerHTML = card.front;
-        $("#pc-back").innerHTML = card.back;
-        $("#pc-back").hidden = false;
-        $("#pc-png-back").hidden = false;
         return;
       } catch {
         if (id !== cardRequest) return;
@@ -381,9 +376,6 @@
   }
   // Without the model: the card drawn from the poem, front only.
   function drawPoemCard(j, id) {
-    lastBack = null;
-    $("#pc-back").hidden = true;
-    $("#pc-png-back").hidden = true;
     const rides = j.legs.filter((l) => l.kind === "transit");
     const missing = rides.filter((l) => l.perHour === undefined);
     if (missing.length) {
@@ -473,7 +465,6 @@
     img.src = url;
   }
   $("#pc-png").addEventListener("click", () => downloadPng(lastCard, ""));
-  $("#pc-png-back").addEventListener("click", () => downloadPng(lastBack, "back"));
 
   $("#speak").addEventListener("click", () => {
     if (!("speechSynthesis" in window)) return;

@@ -346,7 +346,7 @@ def ask_model(j, lang, style, variation):
 
 # ---------- postcard design ----------
 # The model designs a hand-drawn data postcard, in the spirit of hand-drawn data-visualisation postcards:
-# it picks which piece of data each visual property encodes, and writes the note on the back.
+# it picks which piece of data each visual property encodes, and gives the card a title.
 # The page draws it from the real trip data, so every mark stays true.
 
 CARD_CHOICES = {
@@ -363,8 +363,8 @@ CARD_CHOICES = {
 CARD_SCHEMA = {
     "type": "object",
     "properties": {**{k: {"type": "string", "enum": v} for k, v in CARD_CHOICES.items()},
-                   "title": {"type": "string"}, "note": {"type": "string"}},
-    "required": list(CARD_CHOICES) + ["title", "note"],
+                   "title": {"type": "string"}},
+    "required": list(CARD_CHOICES) + ["title"],
 }
 
 
@@ -372,8 +372,7 @@ def card_prompt(j, lang):
     language = "French" if lang == "fr" else "English"
     return (
         "Design a hand-drawn data postcard about this public transport journey, in the spirit of "
-        "slow, personal, hand-drawn data visualisation: every mark encodes a real piece of data, "
-        "and the back of the card carries a handwritten legend and a short note.\n\n"
+        "slow, personal, hand-drawn data visualisation: every mark encodes a real piece of data.\n\n"
         "One mark is drawn per stop; walks are footprints, changes are waves, waits are little circles, "
         "long hops are dotted tracks. Choose the encoding that reveals the most about THIS trip:\n"
         "- shape: what a stop's outline means. kind = the kind of name (saint, station, square, bridge, gate, town hall); "
@@ -385,10 +384,7 @@ def card_prompt(j, lang):
         "- layout: grid, meander (rows that turn back), wave, spiral.\n"
         "- paper: cream, blue, kraft, mint, pink, grey, yellow, lilac. Match the hour and the mood.\n"
         "- hand: steady or shaky. border: none, stamp (perforations), double, corners.\n"
-        f"- title: 1 to 3 words in {language}, lowercase, for the front of the card.\n"
-        f"- note: the message on the back, in {language}, 2 or 3 short sentences, under 45 words in all, first person, concrete, "
-        "addressed to a friend (\"dear …\" is not needed), about noticing this trip through data. "
-        "Never write a station name.\n\n"
+        f"- title: 1 to 3 words in {language}, lowercase, for the front of the card. Never a station name.\n\n"
         f"Journey:\n{describe(j, lang)}\n"
     )
 
@@ -401,7 +397,7 @@ def ask_card(j, lang, variation):
     for attempt in range(2):  # a small model sometimes breaks its JSON: one more try with another seed
         try:
             raw = json.loads(chat(key, "You design hand-drawn data postcards. You answer only with the requested JSON.",
-                                  card_prompt(j, lang), fmt=CARD_SCHEMA, num_predict=600, attempt=attempt))
+                                  card_prompt(j, lang), fmt=CARD_SCHEMA, num_predict=300, attempt=attempt))
             break
         except json.JSONDecodeError:
             if attempt:
@@ -409,10 +405,6 @@ def ask_card(j, lang, variation):
     forbidden = name_words(j)
     design = {k: raw.get(k) if raw.get(k) in v else v[0] for k, v in CARD_CHOICES.items()}
     design["title"] = scrub(re.sub(r"[^\w\-' ]", "", str(raw.get("title", ""))).strip().lower(), forbidden)[:40]
-    note = scrub(re.sub(r"\s+", " ", str(raw.get("note", ""))).strip(), forbidden)
-    design["note"] = note[:320]
-    if not design["note"]:
-        raise ValueError("the model wrote no note")
     design["model"] = MODEL
     return remember(key, design)
 
