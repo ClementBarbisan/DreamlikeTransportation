@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Written by the installers
+run-server.cmd
+server.log
+ollama.log
+.poet.Modelfile

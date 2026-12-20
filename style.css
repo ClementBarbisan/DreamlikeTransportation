@@ -243,3 +243,9 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .postcard .card { margin: 0; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), 0 10px 28px rgb(0 0 0 / 0.14); border-radius: 3px; overflow: hidden; line-height: 0; transform: rotate(-0.6deg); }
 .postcard .card svg { width: 100%; height: auto; display: block; }
 .postcard .pc-tools { display: flex; gap: 8px; margin-top: 18px; }
+
+/* While the model writes the poem */
+.poem.writing .writing-note { color: var(--muted); font-style: italic; animation: writing 1.6s ease-in-out infinite; }
+@keyframes writing { 50% { opacity: 0.35; } }
+.postcard .card + .card { margin-top: 22px; transform: rotate(0.5deg); }
+.postcard .card .writing-note { line-height: 1.5; padding: 48px 32px; margin: 0; color: var(--muted); font-style: italic; animation: writing 1.6s ease-in-out infinite; }

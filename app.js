@@ -236,14 +236,72 @@
     renderPoem();
   });
 
-  let lastPoemText = "";
-  function renderPoem() {
+  // ---------- model-written poems (server.py → local model), with the built-in generators as fallback ----------
+  const MODEL_TIMEOUT = 100000;
+  let poemRequest = 0;
+
+  // The model answers { title, stanzas: [{ lines: [{ time, text, indent }] }] }; shape it like the built-in poems.
+  function fromModel(m, local, abstract) {
+    if (abstract) {
+      const items = m.stanzas.flatMap((st, g) => st.lines.map((l, k) => ({
+        text: (l.time ? l.time + "  " : "") + l.text, x: Math.min(0.9, l.indent / 6), gap: k ? 0.8 : 3, group: g,
+      })));
+      return { title: m.title, subtitle: local.subtitle, layout: "field", items, model: m.model };
+    }
+    const stanzas = m.stanzas.map((st) => ({
+      kind: "plain",
+      lines: st.lines.map((l) => ({
+        parts: l.time ? [{ t: l.time, cls: "tm" }, { t: "   " }, { t: l.text }] : [{ t: l.text }], stamp: "", indent: l.indent,
+      })),
+    }));
+    return { title: m.title, subtitle: local.subtitle, stanzas, model: m.model };
+  }
+
+  async function askModel(j, lang, style, endpoint) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), MODEL_TIMEOUT);
+    try {
+      const res = await fetch(endpoint || "api/poem", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+        body: JSON.stringify({ journey: j, lang, style, variation: 0 }),
+      });
+      // No server (static hosting, file://): stop asking for the rest of the visit.
+      if (res.status === 404 || res.status === 405 || res.status === 501) state.noModel = true;
+      if (!res.ok) throw new Error("model " + res.status);
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function renderPoem() {
     const j = state.journeys[state.index];
     if (!j) return;
     const abstract = $("#style").value === "abstract";
     const lang = $("#lang").value;
     // Poems are seeded by the trip itself: same trip, same departure, same poem.
-    const poem = abstract ? TripAbstract.compose(j, { lang }) : TripContemporary.compose(j, { lang });
+    const local = abstract ? TripAbstract.compose(j, { lang }) : TripContemporary.compose(j, { lang });
+    const id = ++poemRequest;
+    if (state.noModel) return showPoem(local, abstract, lang);
+    $("#poem").hidden = false;
+    $("#poem").classList.add("writing");
+    $("#poem-title").textContent = "…";
+    $("#poem-sub").textContent = local.subtitle;
+    $("#poem-body").innerHTML = `<p class="writing-note">${lang === "fr" ? "le poème s’écrit…" : "the poem is being written…"}</p>`;
+    let poem = local;
+    try {
+      poem = fromModel(await askModel(j, lang, abstract ? "abstract" : "contemporary", "api/poem"), local, abstract);
+      setStatus("");
+    } catch {
+      if (id === poemRequest) setStatus("The model is unavailable: showing the built-in poem.");
+    }
+    if (id !== poemRequest) return; // another journey, language or style was picked meanwhile
+    $("#poem").classList.remove("writing");
+    showPoem(poem, abstract, lang);
+  }
+
+  let lastPoemText = "";
+  function showPoem(poem, abstract, lang) {
     $("#poem").classList.toggle("abstract", abstract);
     $("#poem").classList.toggle("contemporary", !abstract);
     let delay = 0;
@@ -294,14 +352,42 @@
     return freqCache.get(key).then((n) => (leg.perHour = n));
   }
 
-  function renderPostcard() {
+  // The model designs the card (what each mark encodes, paper, layout, note); postcard.js draws it from the trip.
+  let lastBack = null, cardRequest = 0;
+  async function renderPostcard() {
     const box = $("#postcard");
     const j = state.journeys[state.index];
     if (box.hidden || !j || !state.poem) return;
+    const id = ++cardRequest, lang = $("#lang").value;
+    if (!state.noModel) {
+      $("#pc-front").innerHTML = `<p class="writing-note">${lang === "fr" ? "la carte se dessine…" : "the card is being drawn…"}</p>`;
+      $("#pc-back").hidden = true;
+      try {
+        const design = await askModel(j, lang, "", "api/card");
+        if (id !== cardRequest || state.journeys[state.index] !== j) return;
+        const card = TripPostcard.renderDesigned(j, design, { lang, title: state.poem.title });
+        lastCard = card.front;
+        lastBack = card.back;
+        $("#pc-front").innerHTML = card.front;
+        $("#pc-back").innerHTML = card.back;
+        $("#pc-back").hidden = false;
+        $("#pc-png-back").hidden = false;
+        return;
+      } catch {
+        if (id !== cardRequest) return;
+      }
+    }
+    drawPoemCard(j, id);
+  }
+  // Without the model: the card drawn from the poem, front only.
+  function drawPoemCard(j, id) {
+    lastBack = null;
+    $("#pc-back").hidden = true;
+    $("#pc-png-back").hidden = true;
     const rides = j.legs.filter((l) => l.kind === "transit");
     const missing = rides.filter((l) => l.perHour === undefined);
     if (missing.length) {
-      Promise.all(missing.map(perHourFor)).then(() => { if (state.journeys[state.index] === j) renderPostcard(); });
+      Promise.all(missing.map(perHourFor)).then(() => { if (state.journeys[state.index] === j && id === cardRequest) drawPoemCard(j, id); });
       return;
     }
     lastCard = TripPostcard.render(j, { title: state.poem.title, poem: state.poem });
@@ -371,10 +457,10 @@
     catch { $("#copy").textContent = "Copy failed"; }
     setTimeout(() => { $("#copy").textContent = "Copy"; }, 1500);
   });
-  $("#pc-png").addEventListener("click", () => {
-    if (!lastCard) return;
+  function downloadPng(svg, side) {
+    if (!svg) return;
     const img = new Image();
-    const url = URL.createObjectURL(new Blob([lastCard], { type: "image/svg+xml" }));
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     img.onload = () => {
       const scale = 3, c = document.createElement("canvas");
       c.width = img.width * scale; c.height = img.height * scale;
@@ -382,10 +468,12 @@
       ctx.scale(scale, scale);
       ctx.drawImage(img, 0, 0);
       URL.revokeObjectURL(url);
-      c.toBlob((b) => download(cardName("png"), b), "image/png");
+      c.toBlob((b) => download(cardName(side ? side + ".png" : "png"), b), "image/png");
     };
     img.src = url;
-  });
+  }
+  $("#pc-png").addEventListener("click", () => downloadPng(lastCard, ""));
+  $("#pc-png-back").addEventListener("click", () => downloadPng(lastBack, "back"));
 
   $("#speak").addEventListener("click", () => {
     if (!("speechSynthesis" in window)) return;

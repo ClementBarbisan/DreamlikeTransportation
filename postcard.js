@@ -397,5 +397,170 @@
     return frame(`pc${run}f`, front);
   }
 
-  window.TripPostcard = { render };
+  // ---------- a card designed by the model (server.py /api/card), drawn from the trip data ----------
+  // The model picks the encoding (what shape, size and ticks mean), the paper, layout, technique, hand
+  // and border, and writes the note. The marks themselves come from the real trip: one per stop,
+  // footprints for walks, waves for changes, circles for waits, dotted tracks for long hops.
+  // The back carries the legend, written from the encoding that was actually used, and the note.
+  const PAPER_BY_NAME = { cream: 0, blue: 1, kraft: 2, mint: 3, pink: 4, grey: 5, yellow: 6, lilac: 7 };
+  const RIDE_SHAPES = ["place", "gare", "mairie", "saint", "porte", "pont"];
+  const POS_SHAPES = { first: "mairie", mid: "place", last: "gare" };
+  const LEGEND = {
+    en: {
+      head: "how to read this card", to: "to:", ride: "ride", line: (c) => c ? "line " + c : "line",
+      kind: { saint: "a saint's name", gare: "a station", mairie: "a town hall", porte: "a gate", pont: "a bridge", place: "a square", plain: "any other name" },
+      pos: { first: "where i got on", mid: "a stop on the way", last: "where i got off" },
+      size: { distance: "size: metres from the stop before", letters: "size: letters in the name", minutes: "size: minutes since the stop before" },
+      ticks: { minutes: "strokes: one per minute since the stop before", words: "strokes: one per word of the name" },
+      flag: "flag: on board · underline: off", doubled: "double outline: a doubled letter (ll, ss…)", initial: "small letter: the name's initial",
+      walk: "footprints: one per minute on foot", change: "wave: a change, one curve per minute", wait: "circles: one per minute waiting", far: "dots: one per km of a long hop",
+      colour: "colour: the line taken",
+    },
+    fr: {
+      head: "comment lire cette carte", to: "à :", ride: "trajet", line: (c) => c ? "ligne " + c : "ligne",
+      kind: { saint: "un nom de saint", gare: "une gare", mairie: "une mairie", porte: "une porte", pont: "un pont", place: "une place", plain: "un autre nom" },
+      pos: { first: "là où je monte", mid: "un arrêt en route", last: "là où je descends" },
+      size: { distance: "taille : mètres depuis l’arrêt d’avant", letters: "taille : lettres du nom", minutes: "taille : minutes depuis l’arrêt d’avant" },
+      ticks: { minutes: "traits : un par minute depuis l’arrêt d’avant", words: "traits : un par mot du nom" },
+      flag: "drapeau : je monte · souligné : je descends", doubled: "double contour : une lettre doublée (ll, ss…)", initial: "petite lettre : l’initiale du nom",
+      walk: "pas : un par minute à pied", change: "vague : une correspondance, une ondulation par minute", wait: "cercles : un par minute d’attente", far: "points : un par km d’un long trajet",
+      colour: "couleur : la ligne empruntée",
+    },
+  };
+
+  function wrap(s, max) {
+    const out = [];
+    let cur = "";
+    for (const w of s.split(/\s+/)) {
+      if (cur && (cur + " " + w).length > max) { out.push(cur); cur = w; } else cur = cur ? cur + " " + w : w;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // The trip as cells, in order.
+  function tripCells(j) {
+    const cells = [];
+    let ride = 0;
+    j.legs.forEach((leg) => {
+      if (leg.kind === "transit") {
+        const stops = leg.stops && leg.stops.length >= 2 ? leg.stops
+          : [{ name: leg.from, dep: leg.dep, dist: 0 }, { name: leg.to, arr: leg.arr, dist: leg.distance || 0 }];
+        const colour = leg.line && /^[0-9a-f]{6}$/i.test(leg.line.color || "") ? "#" + leg.line.color : MODE[leg.modeKey] || MODE.transit;
+        stops.forEach((s, k) => {
+          if (k && s.dist > 1800) cells.push({ type: "far", n: Math.min(12, Math.round(s.dist / 1000)), ride });
+          const mins = k ? (minutesOf(s.arr || s.dep) - minutesOf(stops[k - 1].dep || stops[k - 1].arr) + 1440) % 1440 : 0;
+          cells.push({ type: "stop", name: s.name, dist: s.dist || 0, mins, ride, colour, code: leg.line && leg.line.code,
+            pos: k === 0 ? "first" : k === stops.length - 1 ? "last" : "mid" });
+        });
+        ride++;
+      } else if (leg.duration >= 60) {
+        cells.push({ type: leg.kind === "transfer" ? "change" : leg.kind === "wait" ? "wait" : "walk", n: Math.round(leg.duration / 60) });
+      }
+    });
+    return cells;
+  }
+
+  function stopParams(c, d, k, tech, seed) {
+    const ls = letters(c.name);
+    const words = plain(c.name).split(/[^a-z]+/).filter(Boolean).length;
+    const sz = d.size === "distance" ? Math.min(c.dist, 2000) / 2000 : d.size === "letters" ? Math.min(ls.length, 25) / 25 : Math.min(c.mins, 6) / 6;
+    return {
+      kind: d.shape === "ride" ? RIDE_SHAPES[c.ride % RIDE_SHAPES.length] : d.shape === "position" ? POS_SHAPES[c.pos] : kindOf(c.name),
+      R: (6 + sz * 16) * k, syllables: d.ticks === "minutes" ? c.mins : d.ticks === "words" ? words : 0,
+      doubled: /([a-z])\1/.test(ls), colour: c.colour, angle: ANGLES[c.ride % ANGLES.length],
+      first: c.pos === "first", last: c.pos === "last", tech, dots: 0, initial: ls[0], seed,
+    };
+  }
+
+  function renderDesigned(j, d, opts) {
+    const L = LEGEND[opts.lang] || LEGEND.en;
+    const vmix = Math.imul(opts.variation || 0, 0x9e3779b1);
+    const stations = j.legs.flatMap((l) => l.kind === "transit" ? l.stops.map((x) => x.name) : []);
+    const st = styleFor(stations.length ? stations : [j.from, j.to]);
+    [PAPER, INK, MUTED] = PALETTES[PAPER_BY_NAME[d.paper] || 0];
+    HAND = st.font;
+    WOB = d.hand === "shaky" ? 1.8 : 0.6;
+    const run = ++counter;
+    const uidFor = (side) => { let n = 0; return () => `pc${run}${side}${n++}`; };
+    const seedOf = (s) => fnv(s) ^ vmix;
+    const cells = tripCells(j);
+
+    // ----- front -----
+    const A = { x: 30, y: 78, w: 540, h: 286 };
+    let s = 92, pos = null;
+    for (; s >= 16 && !(pos = layoutCells(d.layout, cells.length, s, A)); s -= 2);
+    if (!pos) for (s = 92; s >= 12 && !(pos = layoutCells("grid", cells.length, s, A)); s -= 2);
+    pos = pos || [];
+    const k = s / 62;
+    const centre = (i) => pos[i] || [W / 2, H / 2];
+    const uidF = uidFor("f");
+    let front = text(30, 44, d.title || opts.title || "", 20, INK);
+    front += text(W - 30, 44, `${numeric(j.dep)} → ${numeric(j.arr)}`, 12, MUTED, ` text-anchor="end"`);
+    front += handLine(30, 56, W - 30, 56, rngFrom(seedOf("rule")), MUTED, 0.6, 0.6);
+    const rides = [...new Set(cells.filter((c) => c.type === "stop").map((c) => c.ride))];
+    rides.forEach((ri) => {
+      const idx = cells.map((c, i) => c.type === "stop" && c.ride === ri ? i : -1).filter((i) => i >= 0);
+      if (idx.length < 2) return;
+      front += stroke(wobble(densify(idx.map(centre), false, 5), rngFrom(seedOf("thread" + ri)), 1.2, false), cells[idx[0]].colour, 1.6 * k, ` opacity="0.55"`);
+    });
+    cells.forEach((c, i) => {
+      const [cx, cy] = centre(i);
+      if (c.type === "stop") front += mark(cx, cy, k, stopParams(c, d, k, d.fill, seedOf(c.name + i)), uidF);
+      else front += between(c.type, c.n, cx, cy, s, k, rngFrom(seedOf(c.type + i)));
+    });
+    front += border(d.border, rngFrom(seedOf("border")));
+
+    // ----- back: legend on the left, note, stamp and address on the right -----
+    const uidB = uidFor("b");
+    const gk = 0.5, lx = 34, tx = 72;
+    const rows = [];
+    const sample = (p) => (cx, cy) => mark(cx, cy, gk, { R: 10 * gk, syllables: 0, doubled: false, colour: MUTED, angle: 45, tech: d.fill, dots: 0, seed: seedOf("legend" + rows.length), kind: "plain", ...p }, uidB);
+    const stopCells = cells.filter((c) => c.type === "stop");
+    const has = (t) => cells.some((c) => c.type === t);
+    // Shapes (and, when shapes follow the ride, colours too).
+    if (d.shape === "ride") {
+      rides.forEach((ri) => { const c = stopCells.find((x) => x.ride === ri); rows.push([sample({ kind: RIDE_SHAPES[ri % RIDE_SHAPES.length], colour: c.colour, angle: ANGLES[ri % ANGLES.length] }), `${L.ride} ${ri + 1}: ${L.line(c.code)}`]); });
+    } else {
+      const kinds = d.shape === "position" ? ["first", "mid", "last"] : [...new Set(stopCells.map((c) => kindOf(c.name)))];
+      kinds.forEach((kd) => rows.push([sample({ kind: d.shape === "position" ? POS_SHAPES[kd] : kd }), d.shape === "position" ? L.pos[kd] : L.kind[kd]]));
+      rides.forEach((ri) => { const c = stopCells.find((x) => x.ride === ri); rows.push([sample({ colour: c.colour, angle: ANGLES[ri % ANGLES.length] }), `${L.colour.split(":")[0]}: ${L.line(c.code)}`]); });
+    }
+    rows.push([(cx, cy) => sample({ R: 5 * gk })(cx - 7, cy) + sample({ R: 15 * gk })(cx + 6, cy), L.size[d.size]]);
+    if (d.ticks !== "none") rows.push([sample({ syllables: 5 }), L.ticks[d.ticks]]);
+    rows.push([sample({ first: true, last: true }), L.flag]);
+    if (stopCells.some((c) => /([a-z])\1/.test(letters(c.name)))) rows.push([sample({ doubled: true }), L.doubled]);
+    rows.push([sample({ initial: "a" }), L.initial]);
+    ["walk", "change", "wait", "far"].forEach((t) => { if (has(t)) rows.push([(cx, cy) => between(t, 4, cx, cy, 44, 0.55, rngFrom(seedOf("lg" + t))), L[t]]); });
+
+    let back = text(lx, 44, L.head, 15, INK);
+    back += handLine(lx, 54, 300, 54, rngFrom(seedOf("bl")), MUTED, 0.6, 0.6);
+    // Each row as tall as its label; rows that no longer fit are left out.
+    let y = 78;
+    for (const [draw, label] of rows) {
+      const lines = wrap(label, 44).slice(0, 2);
+      const h = 13 + lines.length * 12;
+      if (y + h > H - 26) break;
+      back += draw(lx + 12, y + (lines.length - 1) * 5.5);
+      lines.forEach((ln, li) => { back += text(tx, y + 4 + li * 12, ln, 10.5, INK); });
+      y += h;
+    }
+    // Divider, stamp, note, address.
+    const dx = 330;
+    back += handLine(dx, 30, dx, H - 30, rngFrom(seedOf("div")), MUTED, 0.8, 0.8);
+    const sx = W - 96, sy = 28;
+    back += `<rect x="${sx}" y="${sy}" width="66" height="78" fill="none" stroke="${MUTED}" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>`;
+    back += sample({ R: 18 * gk * 1.4, colour: stopCells.length ? stopCells[0].colour : MUTED, kind: d.shape === "ride" ? RIDE_SHAPES[0] : "place", tech: d.fill })(sx + 33, sy + 34);
+    back += text(sx + 33, sy + 68, `${j.dep.slice(6, 8)}.${j.dep.slice(4, 6)}`, 10, MUTED, ` text-anchor="middle"`);
+    wrap(d.note || "", 30).slice(0, 9).forEach((ln, i) => { back += text(dx + 20, 140 + i * 17, ln, 12, INK); });
+    const lastStop = stopCells.length ? stopCells[stopCells.length - 1].name : j.to;
+    const ad = H - 70;
+    back += text(dx + 20, ad, `${L.to} ${letters(lastStop)[0]}— · ${letters(lastStop).length} ${opts.lang === "fr" ? "lettres" : "letters"}`, 12, INK);
+    [ad + 14, ad + 34].forEach((y) => { back += handLine(dx + 20, y, W - 34, y, rngFrom(seedOf("ad" + y)), MUTED, 0.6, 0.6); });
+    back += border(d.border, rngFrom(seedOf("border")));
+
+    return { front: frame(`pc${run}f`, front), back: frame(`pc${run}b`, back) };
+  }
+
+  window.TripPostcard = { render, renderDesigned };
 })();
