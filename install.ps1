@@ -11,7 +11,7 @@ Sets up everything the site needs on a new machine:
 Usage:   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoService] [-Model gemma3:4b] [-BindHost 0.0.0.0] [-Port 8765]
 #>
 param(
-  [string]$Model = $(if ($env:POEM_MODEL) { $env:POEM_MODEL } else { "gemma3:12b" }),
+  [string]$Model = $(if ($env:POEM_MODEL) { $env:POEM_MODEL } else { "gemma3:4b" }),
   [string]$BindHost = $(if ($env:HOST) { $env:HOST } else { "0.0.0.0" }),
   [int]$Port = $(if ($env:PORT) { [int]$env:PORT } else { 8765 }),
   [string]$OllamaUrl = $(if ($env:OLLAMA_URL) { $env:OLLAMA_URL } else { "http://localhost:11434" }),

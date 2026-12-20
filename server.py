@@ -415,6 +415,13 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=ROOT, **kw)
 
+    def end_headers(self):
+        # Static files: "no-cache" keeps Cloudflare from storing them (it kept an old app.js
+        # for 4 hours), while browsers still revalidate cheaply with If-Modified-Since -> 304.
+        if getattr(self, "_static", False):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def _json(self, code, obj):
         raw = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
@@ -436,12 +443,20 @@ class Handler(SimpleHTTPRequestHandler):
         return True
 
     def do_GET(self):
+        self._static = False
         if self.path.split("?", 1)[0] == "/api/health":
             return self._json(200, {"model": MODEL, "poet": MODEL if _poet_missing else POET})
-        return super().do_GET() if self._allowed() else self.send_error(404)
+        if not self._allowed():
+            return self.send_error(404)
+        self._static = True
+        return super().do_GET()
 
     def do_HEAD(self):
-        return super().do_HEAD() if self._allowed() else self.send_error(404)
+        self._static = False
+        if not self._allowed():
+            return self.send_error(404)
+        self._static = True
+        return super().do_HEAD()
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
