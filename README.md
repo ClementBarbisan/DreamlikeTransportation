@@ -32,6 +32,11 @@ powershell -ExecutionPolicy Bypass -File install.ps1      # add -NoService to sk
 
 Then open http://localhost:8765.
 
+Models already on the computer are not downloaded again. At the end, the installers load the
+models and say how much of each is on the GPU. Ollama uses the GPU by itself when there is one;
+a model too big for its memory runs partly on the processor, and slowly. With 8 GB of GPU memory,
+`gemma3:4b` fits entirely and `gemma3:12b` does not.
+
 How the server runs afterwards:
 
 | System  | Runs as                                                                           | Log                                      |
@@ -131,6 +136,8 @@ Environment variables read by `server.py` and the installers:
 - **"The model is unavailable: showing the built-in poem."** Check that Ollama is running and that
   `ollama list` shows both models, then look at the server log. On a slow machine the model may
   simply be running out of time: try a smaller one.
+- **Poems are slow.** Run `ollama ps` just after a poem: `PROCESSOR` should say `100% GPU`. If not,
+  close programs that use the GPU, choose a smaller model, or update the GPU driver and restart Ollama.
 - **"No journey found."** Transitous may not cover that area or time.
 - **Other machines cannot connect.** Check `HOST`, and that the firewall allows the port.
 

@@ -4,9 +4,9 @@ Dreamlike Transportation — installer for Windows.
 Sets up everything the site needs on a new machine:
   1. checks Python 3 (installs it with winget if missing)
   2. installs Ollama if missing, and makes sure it is running
-  3. downloads the poem model
+  3. downloads the poem model, unless it is already on this computer
   4. writes run-server.cmd and registers a scheduled task that starts the server at logon
-  5. starts the server and checks that the site answers
+  5. starts the server, checks that the site answers, loads the models and checks that they are on the GPU
 
 Usage:   powershell -ExecutionPolicy Bypass -File install.ps1 [-NoService] [-Model gemma3:4b] [-BindHost 0.0.0.0] [-Port 8765]
 #>
@@ -29,6 +29,53 @@ function Update-PathFromRegistry {
 }
 function Test-Url($url, $sec = 3) {
   try { Invoke-WebRequest -UseBasicParsing -TimeoutSec $sec $url | Out-Null; return $true } catch { return $false }
+}
+function Invoke-Ollama($path, $body, $sec = 10) {
+  Invoke-RestMethod -Method Post -TimeoutSec $sec -ContentType "application/json" -Uri "$OllamaUrl$path" -Body ($body | ConvertTo-Json)
+}
+function Test-Model($name) {
+  # True if Ollama already has the model.
+  try { Invoke-Ollama "/api/show" @{ model = $name } | Out-Null; return $true } catch { return $false }
+}
+function Set-ModelLoaded($name, $keepAlive) {
+  # Load a model ("30m") or unload it ("0"). num_ctx is the one server.py uses: another would load it differently.
+  try {
+    Invoke-Ollama "/api/generate" @{ model = $name; stream = $false; keep_alive = $keepAlive; options = @{ num_ctx = 8192 } } 300 | Out-Null
+    return $true
+  } catch { return $false }
+}
+function Get-GpuPercent([string[]]$names) {
+  # Percentage of a loaded model that is in GPU memory ($null if unknown). The poet and its base
+  # share their weights, so Ollama may list them once, under either name.
+  try { $loaded = @((Invoke-RestMethod -TimeoutSec 10 "$OllamaUrl/api/ps").models) } catch { return $null }
+  foreach ($n in $names) {
+    if (($n -split "/")[-1] -notmatch ":") { $n = "${n}:latest" }
+    foreach ($m in $loaded) {
+      if ($m.name -eq $n -and $m.size) { return [int][Math]::Floor(100 * [double]$m.size_vram / $m.size) }
+    }
+  }
+  return $null
+}
+function Confirm-Gpu($name, $other) {
+  # Ollama uses the GPU by itself. A model loaded while the GPU was busy stays partly on the
+  # processor though, so if one is not fully on the GPU, unload it and load it once more.
+  if (-not (Set-ModelLoaded $name "30m")) {
+    Write-Host "Warning: $name did not load; the built-in generators are used until it does." -ForegroundColor Yellow
+    return
+  }
+  $pct = Get-GpuPercent $name, $other
+  if ($null -ne $pct -and $pct -lt 100) {
+    Write-Host "$name is $pct% on the GPU: loading it again..."
+    Set-ModelLoaded $other "0" | Out-Null
+    Set-ModelLoaded $name "0" | Out-Null
+    Start-Sleep -Seconds 2
+    Set-ModelLoaded $name "30m" | Out-Null
+    $pct = Get-GpuPercent $name, $other
+  }
+  if ($null -eq $pct) { Write-Host "Warning: could not tell where $name runs (see: ollama ps)." -ForegroundColor Yellow }
+  elseif ($pct -ge 100) { Write-Host "${name}: 100% on the GPU." }
+  elseif ($pct -eq 0) { Write-Host "Warning: $name runs on the processor, which is slow. If this computer has a GPU, update its driver, restart Ollama and run this again." -ForegroundColor Yellow }
+  else { Write-Host "Warning: only $pct% of $name fits on the GPU, so it is slower. Close programs that use the GPU, or choose a smaller -Model." -ForegroundColor Yellow }
 }
 function Find-Python {
   # "python" can be the Microsoft Store stub, which exists but does nothing: try each candidate for real.
@@ -74,12 +121,20 @@ if (-not (Test-Url "$OllamaUrl/api/tags")) { Stop-Install "Ollama does not answe
 Write-Host "Ollama is running at $OllamaUrl"
 
 # ---------- 3. Model ----------
-Write-Step "Model $Model (several GB on first install)"
+Write-Step "Model $Model"
 $env:OLLAMA_HOST = $OllamaUrl
-& ollama pull $Model
-if ($LASTEXITCODE -ne 0) { Stop-Install "Could not download the model $Model." }
+if (Test-Model $Model) {
+  Write-Host "$Model is already on this computer: no download. (To update it: ollama pull $Model)"
+} else {
+  Write-Host "$Model is not on this computer: downloading it (several GB)."
+  & ollama pull $Model
+  if ($LASTEXITCODE -ne 0) { Stop-Install "Could not download the model $Model." }
+}
 # The poem model: the base model with the site's voice (poet.Modelfile, built by tools/build-poet.js).
 $Poet = $(if ($env:POET_MODEL) { $env:POET_MODEL } else { "dreamlike-poet" })
+# Always rebuilt, even if present: it takes a second, downloads nothing, and follows poet.Modelfile and -Model.
+if (Test-Model $Poet) { Write-Host "$Poet is already on this computer: updating it from $Model." }
+else { Write-Host "Creating $Poet from $Model." }
 $poetFile = Join-Path $AppDir ".poet.Modelfile"
 $modelfile = [IO.File]::ReadAllText((Join-Path $AppDir "poet.Modelfile")) -replace '(?m)^FROM .*$', "FROM $Model"
 [IO.File]::WriteAllText($poetFile, $modelfile, (New-Object Text.UTF8Encoding $false))  # no BOM: Ollama reads it as text
@@ -126,11 +181,9 @@ if (Test-Url "http://127.0.0.1:$Port/api/health") {
 for ($i = 0; $i -lt 15 -and -not (Test-Url "http://127.0.0.1:$Port/api/health"); $i++) { Start-Sleep -Seconds 1 }
 if (-not (Test-Url "http://127.0.0.1:$Port/api/health")) { Stop-Install "The server does not answer on port $Port. See $AppDir\server.log." }
 
-Write-Host "Warming up the model..."
-try {
-  $body = @{ model = $Model; prompt = "hi"; stream = $false; keep_alive = "30m"; options = @{ num_predict = 1 } } | ConvertTo-Json
-  Invoke-RestMethod -Method Post -TimeoutSec 300 -ContentType "application/json" -Uri "$OllamaUrl/api/generate" -Body $body | Out-Null
-} catch { Write-Host "Warning: the model did not answer; poems will use the built-in generators until it does." -ForegroundColor Yellow }
+Write-Step "Loading the models on the GPU"
+Confirm-Gpu $Model $Poet
+Confirm-Gpu $Poet $Model
 
 if ($BindHost -eq "0.0.0.0") { Write-Host "`nOther machines can reach it once Windows Firewall allows port $Port (Windows may ask the first time)." }
 Write-Host "`nDone. Dreamlike Transportation runs on http://localhost:$Port (model $Model)." -ForegroundColor Green

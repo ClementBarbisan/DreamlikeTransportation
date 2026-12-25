@@ -4,9 +4,9 @@
 # Sets up everything the site needs on a new machine:
 #   1. checks Python 3 (installs it with the system package manager if missing)
 #   2. installs Ollama if missing, and makes sure it is running
-#   3. downloads the poem model
+#   3. downloads the poem model, unless it is already on this computer
 #   4. on Linux with systemd: installs and starts a service that runs server.py at boot
-#   5. checks that the site answers
+#   5. checks that the site answers, loads the models and checks that they are on the GPU
 #
 # Usage:   ./install.sh [--no-service]
 # Settings (environment variables, all optional):
@@ -23,7 +23,7 @@ SERVICE=1
 for arg in "$@"; do
   case "$arg" in
     --no-service) SERVICE=0 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -73,10 +73,20 @@ ollama_up || die "Ollama does not answer at $OLLAMA_URL."
 echo "Ollama is running at $OLLAMA_URL"
 
 # ---------- 3. Model ----------
-step "Model $POEM_MODEL (several GB on first install)"
-OLLAMA_HOST="$OLLAMA_URL" ollama pull "$POEM_MODEL"
+step "Model $POEM_MODEL"
+# Succeeds if Ollama already has the model.
+has_model() { curl -fsS -m 10 "$OLLAMA_URL/api/show" -d "{\"model\":\"$1\"}" >/dev/null 2>&1; }
+if has_model "$POEM_MODEL"; then
+  echo "$POEM_MODEL is already on this computer: no download. (To update it: ollama pull $POEM_MODEL)"
+else
+  echo "$POEM_MODEL is not on this computer: downloading it (several GB)."
+  OLLAMA_HOST="$OLLAMA_URL" ollama pull "$POEM_MODEL"
+fi
 # The poem model: the base model with the site's voice (poet.Modelfile, built by tools/build-poet.js).
+# Always rebuilt, even if present: it takes a second, downloads nothing, and follows poet.Modelfile and POEM_MODEL.
 POET_MODEL="${POET_MODEL:-dreamlike-poet}"
+if has_model "$POET_MODEL"; then echo "$POET_MODEL is already on this computer: updating it from $POEM_MODEL."
+else echo "Creating $POET_MODEL from $POEM_MODEL."; fi
 sed "s|^FROM .*|FROM $POEM_MODEL|" "$APP_DIR/poet.Modelfile" > "$APP_DIR/.poet.Modelfile"
 OLLAMA_HOST="$OLLAMA_URL" ollama create "$POET_MODEL" -f "$APP_DIR/.poet.Modelfile"
 rm -f "$APP_DIR/.poet.Modelfile"
@@ -121,9 +131,52 @@ fi
 step "Check"
 for _ in $(seq 1 15); do curl -fsS -m 3 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS -m 3 "http://127.0.0.1:$PORT/api/health" >/dev/null || die "The server does not answer on port $PORT."
-echo "Warming up the model..."
-curl -fsS -m 300 "$OLLAMA_URL/api/generate" -d "{\"model\":\"$POEM_MODEL\",\"prompt\":\"hi\",\"stream\":false,\"keep_alive\":\"30m\",\"options\":{\"num_predict\":1}}" >/dev/null \
-  || echo "Warning: the model did not answer; poems will use the built-in generators until it does."
+echo "The server answers on port $PORT."
+
+step "Loading the models on the GPU"
+# Load a model (keep_alive 30m) or unload it (0). num_ctx is the one server.py uses: another would load it differently.
+load_model() {
+  curl -fsS -m 300 "$OLLAMA_URL/api/generate" \
+    -d "{\"model\":\"$1\",\"stream\":false,\"keep_alive\":\"$2\",\"options\":{\"num_ctx\":8192}}" >/dev/null 2>&1
+}
+# Percentage of a loaded model that is in GPU memory (nothing if unknown). The poet and its base
+# share their weights, so Ollama may list them once, under either name.
+gpu_percent() {
+  curl -fsS -m 10 "$OLLAMA_URL/api/ps" 2>/dev/null | python3 -c '
+import json, sys
+full = lambda n: n if ":" in n.rsplit("/", 1)[-1] else n + ":latest"
+loaded = {m["name"]: m for m in json.load(sys.stdin).get("models") or []}
+for m in filter(None, (loaded.get(full(n)) for n in sys.argv[1:])):
+    if m.get("size"):
+        print(100 * m.get("size_vram", 0) // m["size"])
+        break
+' "$@" 2>/dev/null || true
+}
+# Ollama uses the GPU by itself. A model loaded while the GPU was busy stays partly on the
+# processor though, so if one is not fully on the GPU, unload it and load it once more.
+gpu_check() {
+  local model="$1" other="$2" pct
+  if ! load_model "$model" 30m; then
+    echo "Warning: $model did not load; the built-in generators are used until it does."; return
+  fi
+  pct="$(gpu_percent "$model" "$other")"
+  if [ -n "$pct" ] && [ "$pct" -lt 100 ]; then
+    echo "$model is $pct% on the GPU: loading it again..."
+    load_model "$other" 0 || true
+    load_model "$model" 0 || true
+    sleep 2
+    load_model "$model" 30m || true
+    pct="$(gpu_percent "$model" "$other")"
+  fi
+  case "$pct" in
+    "") echo "Warning: could not tell where $model runs (see: ollama ps)." ;;
+    100) echo "$model: 100% on the GPU." ;;
+    0) echo "Warning: $model runs on the processor, which is slow. If this computer has a GPU, update its driver, restart Ollama and run this again." ;;
+    *) echo "Warning: only $pct% of $model fits on the GPU, so it is slower. Close programs that use the GPU, or choose a smaller POEM_MODEL." ;;
+  esac
+}
+gpu_check "$POEM_MODEL" "$POET_MODEL"
+gpu_check "$POET_MODEL" "$POEM_MODEL"
 
 ADDR="$HOST"
 if [ "$HOST" = "0.0.0.0" ]; then ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')"; ADDR="${ADDR:-localhost}"; fi
