@@ -35,7 +35,7 @@ Then open http://localhost:8765.
 Models already on the computer are not downloaded again. At the end, the installers load the
 models and say how much of each is on the GPU. Ollama uses the GPU by itself when there is one;
 a model too big for its memory runs partly on the processor, and slowly. With 8 GB of GPU memory,
-`gemma3:4b` fits entirely and `gemma3:12b` does not.
+`gemma3:4b` fits entirely.
 
 How the server runs afterwards:
 
@@ -53,7 +53,7 @@ Settings are the [environment variables](#settings) below, or parameters on Wind
 
 ```
 HOST=127.0.0.1 PORT=8080 ./install.sh
-powershell -ExecutionPolicy Bypass -File install.ps1 -Model gemma3:12b -Port 8080 -BindHost 127.0.0.1
+powershell -ExecutionPolicy Bypass -File install.ps1 -Model gemma3:4b -Port 8080 -BindHost 127.0.0.1
 ```
 
 On Windows, stop a server that is already running on the same port before reinstalling with new
